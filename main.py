@@ -104,6 +104,7 @@ def reconstruction(cfg):
     # init model.
     aabb = train_dataset.scene_bbox.to(device)
     HexPlane, reso_cur = init_model(cfg, aabb, near_far, device)
+    print("inited model")
 
     # init trainer.
     trainer = Trainer(
