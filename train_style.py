@@ -51,15 +51,6 @@ if cfg.style.style_multiview:
 from glob import glob
 style_img = imageio.imread('./data/style/style120/17.jpg').astype(np.float32) / 255.0
 
-""" stylized_dir = os.path.join(os.path.dirname(cfg.style.style_img[0]), "style_time")
-tmp = glob(os.path.join(stylized_dir, "*.png"))
-tmp = sorted(tmp, key=lambda i: int(os.path.splitext(os.path.basename(i))[0]))
-if cfg.style.dataset_type == "neural3D_NDC":
-    for i in range(len(cfg.style.style_img)):
-        tmp[style_dict["tmpl_idx_test"][i]] = cfg.style.style_img[i]
-elif cfg.style.dataset_type == "dnerf":
-    tmp[style_dict["tmpl_idx"][0]] = cfg.style.style_img[0]
- """
 cfg.style.style_img = ['./data/style/style120/17.jpg']
 
 cfg.style.style_name = style_dict["style_name"]
@@ -119,29 +110,18 @@ HexPlane.freeze_density()
 
 
 ###### resize style image such that its long side matches the long side of content images
-""" style_imgs = [cv2.cvtColor(cv2.imread(cfg.style.style_img[i], 1), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0 for i in
-              range(len(cfg.style.style_img))]
- """
 W, H = train_dataset.img_wh
 style_img = cv2.resize(style_img, (W, H), interpolation=cv2.INTER_CUBIC)
 
-""" for i in range(len(style_imgs)):
-    style_imgs[i] = cv2.resize(style_imgs[i], (W, H), interpolation=cv2.INTER_CUBIC)
-
-style_h, style_w = style_imgs[0].shape[:2] """
 style_h, style_w = style_img.shape[:2]
 content_long_side = max([W, H])
 
 
 if cfg.style.fast:
-    #style_imgs_d = [cv2.resize(m, (style_w // 2, style_h // 2), cv2.INTER_AREA) for m in style_imgs]
-    #style_imgs_o = [torch.from_numpy(m).to(device=device) for m in style_imgs]
-    #style_imgs = [torch.from_numpy(m).to(device=device) for m in style_imgs_d]
     style_imgs_d = [cv2.resize(style_img, (style_w // 2, style_h // 2), cv2.INTER_AREA)]
     style_imgs_o = [torch.from_numpy(style_img).to(device=device)]
     style_imgs = [torch.from_numpy(m).to(device=device) for m in style_imgs_d]
 else:
-    #style_imgs_o = [torch.from_numpy(m).to(device=device) for m in style_imgs]
     style_imgs_o = [torch.from_numpy(style_img).to(device=device)]
     style_imgs = style_imgs_o
 

@@ -321,80 +321,6 @@ class StyleTrainer:
                 file=sys.stdout,
             )
 
-            ''' with torch.no_grad():
-                tmpl_imgs = []
-                for tmpl_id in self.tmpl_ids[::len(self.tmpl_ids)//3]:
-                    if self.cfg.style.dataset_type == "neural3D_NDC":
-                        data = test_dataset[tmpl_id]
-                        samples, gt_rgb, sample_times = data["rays"], data["rgbs"], data["time"]
-
-                        rays = samples.view(-1, samples.shape[-1])
-                        times = sample_times.view(-1, sample_times.shape[-1])
-                    elif self.cfg.style.dataset_type == "dnerf":
-                        sample_times = torch.FloatTensor([(tmpl_id) / 119. * 2.0 - 1.0]) * test_dataset.time_scale
-                        data = test_dataset[self.cfg.style.tmpl_idx_test[0]]
-                        samples = data["rays"]
-                        times = sample_times.expand(samples.shape[0], 1)
-                        depth = None
-
-                        rays = samples.view(-1, samples.shape[-1])
-                        times = times.view(-1, times.shape[-1])
-
-                    rgb_map, _, _, _, _ = renderer(
-                        rays,
-                        times,
-                        model,
-                        chunk=4096,
-                        N_samples=-1,
-                        ndc_ray=train_dataset.ndc_ray,
-                        white_bg=train_dataset.white_bg,
-                        device=self.device,
-                    )
-                    tmpl_imgs += [rgb_map.reshape(H, W, 3).permute(2, 0, 1).unsqueeze(0)]
-
-                if self.cfg.style.style_multiview:
-                    for idx in self.cfg.style.multiview_img_cam_idx:
-                        if self.cfg.style.dataset_type == "neural3D_NDC":
-                            data = train_dataset[(idx - 1) * train_dataset.time_number]
-                            samples, gt_rgb, sample_times = data["rays"], data["rgbs"], data["time"]
-
-                            rays = samples.view(-1, samples.shape[-1])
-                            times = sample_times.view(-1, sample_times.shape[-1])
-                        else:
-                            raise NotImplementedError
-
-                        rgb_map, _, _, _, _ = renderer(
-                            rays,
-                            times,
-                            model,
-                            chunk=4096,
-                            N_samples=-1,
-                            ndc_ray=train_dataset.ndc_ray,
-                            white_bg=train_dataset.white_bg,
-                            device=self.device,
-                        )
-                        tmpl_imgs += [rgb_map.reshape(H, W, 3).permute(2, 0, 1).unsqueeze(0)]
-
-                    import cv2
-                    style_imgs_multiview = [
-                        cv2.cvtColor(cv2.imread(self.cfg.style.style_img_multiview[i], 1), cv2.COLOR_BGR2RGB).astype(
-                            np.float32) / 255.0
-                        for i in range(len(self.cfg.style.style_img_multiview))]
-                    style_imgs_multiview = [torch.from_numpy(img).to(self.device) for img in style_imgs_multiview]
-
-                    if self.cfg.style.fast:
-                        tmpl_imgs = [F.interpolate(tmpl, size=None, scale_factor=0.5, mode="bilinear") for tmpl in tmpl_imgs]
-                    nnfm_loss_fn.preload_golden_template(tmpl_imgs,
-                                                         self.style_imgs_o[::len(self.tmpl_ids)//3] + style_imgs_multiview,
-                                                         blocks=self.cfg.style.vgg_blocks)
-
-                else:
-                    if self.cfg.style.fast:
-                        tmpl_imgs = [F.interpolate(tmpl, size=None, scale_factor=0.5, mode="bilinear") for tmpl in tmpl_imgs]
-                    nnfm_loss_fn.preload_golden_template(tmpl_imgs,
-                                                         self.style_imgs_o[::len(self.tmpl_ids)//3],
-                                                         blocks=self.cfg.style.vgg_blocks) '''
-
         else:
             raise NotImplementedError
 
@@ -406,22 +332,6 @@ class StyleTrainer:
         optimizer = torch.optim.Adam(
             grad_vars, betas=(self.cfg.optim.beta1, self.cfg.optim.beta2)
         )
-
-        ''' num_dict = glob.glob(os.path.join(self.cfg.style.out_dir, "color_corr", "color_corr_*.pt"))
-        related_rays_gts = []
-        if self.cfg.style.dataset_type == "neural3D_NDC":
-            all_dict_index = list(range(0, len(num_dict)))
-            random.shuffle(all_dict_index)
-
-            for i in range(0, len(num_dict) // 3):
-                related_rays_gt = torch.load(
-                    os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
-                related_rays_gts.append(related_rays_gt)
-        elif self.cfg.style.dataset_type == "dnerf":
-            for i in range(0, len(num_dict)):
-                related_rays_gt = torch.load(
-                    os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{i}.pt")).reshape(-1, 3)
-                related_rays_gts.append(related_rays_gt) '''
 
         for iteration in pbar:
             if optim_type == 'rgb':
@@ -509,73 +419,6 @@ class StyleTrainer:
                 # Calculate the loss
                 loss = torch.mean((rgb_map - tmpl_gt_sample) ** 2)
                 total_loss += loss
-
-                ''' if self.cfg.style.dataset_type == "neural3D_NDC":
-                    if iteration == self.cfg.optim.n_iters + 1666:
-                        del related_rays_gts[:]
-                        gc.collect()
-                        for i in range(len(num_dict) // 3, len(num_dict) // 3 * 2):
-                            related_rays_gt = torch.load(
-                                os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
-                            related_rays_gts.append(related_rays_gt)
-                    elif iteration == self.cfg.optim.n_iters + 1666 + 1666:
-                        del related_rays_gts[:]
-                        gc.collect()
-                        for i in range(len(num_dict) // 3 * 2, len(num_dict)):
-                            related_rays_gt = torch.load(
-                                os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
-                            related_rays_gts.append(related_rays_gt) '''
-
-                ''' if self.cfg.style.dataset_type == "neural3D_NDC":
-                    related_rays_gt = related_rays_gts[tmpl_id % (len(num_dict) // 3)]
-                elif self.cfg.style.dataset_type == "dnerf":
-                    related_rays_gt = related_rays_gts[tmpl_id % len(num_dict)] '''
-
-                ''' try:
-                    related_origins = train_dataset.all_rays[:, :, :3].reshape(-1, 3)[(related_rays_gt != -1).all(dim=1)]
-                    related_dirs = train_dataset.all_rays[:, :, 3:].reshape(-1, 3)[
-                        (related_rays_gt != -1).all(dim=1)]
-                    related_rays = torch.cat([related_origins.reshape(-1, 3), related_dirs.reshape(-1, 3)], dim=1)
-                except:
-                    ic("error!")
-                    ic("tmpl_id:", tmpl_id)
-                    ic("train_dataset.all_rays.shape:", train_dataset.all_rays.shape)
-                    ic("related_rays_gt.shape:", related_rays_gt.shape)
-                    ic("related_rays_gt != -1:", (related_rays_gt!=-1).sum())
-                    ic("related_origins.shape", related_origins.shape)
-                    ic("related_dirs.shape", related_dirs.shape)
-                    sys.exit()
-
-                if self.cfg.style.dataset_type == "neural3D_NDC":
-                    related_times = (train_dataset.all_times[0, tmpl_id] * torch.ones_like(train_dataset.all_rays[:, :, 0:1].reshape(-1)))[related_rays_gt.reshape(-1, 3)[:, 0] != -1]
-                elif self.cfg.style.dataset_type == "dnerf":
-                    related_times = ((torch.FloatTensor([(tmpl_id) / 119. * 2.0 - 1.0]) * test_dataset.time_scale) * torch.ones_like(train_dataset.all_rays[:, :, 0:1].reshape(-1)))[related_rays_gt.reshape(-1, 3)[:, 0] != -1]
-
-
-                related_rays = related_rays.cuda()
-                related_times = related_times.cuda()
-
-                related_rays_gt = related_rays_gt[(related_rays_gt != -1).all(dim=1)].reshape(-1, 3).cuda()
-
-                idx = np.random.randint(len(related_rays), size=self.cfg.optim.batch_size)
-                rays_tmpl = related_rays[idx]
-                times_tmpl = related_times[idx]
-                tmpl_gt_sample = related_rays_gt[idx]
-
-                rgb_map, depth_map, _, _, _ = renderer(
-                    rays_tmpl,
-                    times_tmpl,
-                    model,
-                    chunk=self.cfg.optim.batch_size,
-                    N_samples=nSamples,
-                    white_bg=white_bg,
-                    ndc_ray=ndc_ray,
-                    device=self.device,
-                    is_train=True,
-                )
-
-                loss = torch.mean((rgb_map - tmpl_gt_sample) ** 2)
-                total_loss += loss '''
 
                 def compute_image_loss(rgb_gt):
                     with torch.no_grad():
