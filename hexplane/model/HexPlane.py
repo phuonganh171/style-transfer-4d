@@ -11,6 +11,7 @@ class HexPlane(HexPlane_Base):
 
     def __init__(self, aabb, gridSize, device, time_grid, near_far, **kargs):
         super().__init__(aabb, gridSize, device, time_grid, near_far, **kargs)
+        self.fix_density = False
 
     def init_planes(self, res, device):
         """
@@ -90,17 +91,8 @@ class HexPlane(HexPlane_Base):
         ).to(device)
 
     def get_optparam_groups(self, cfg, lr_scale=1.0):
-        grad_vars = [
-            {
-                "params": self.density_line_time,
-                "lr": lr_scale * cfg.lr_density_grid,
-                "lr_org": cfg.lr_density_grid,
-            },
-            {
-                "params": self.density_plane,
-                "lr": lr_scale * cfg.lr_density_grid,
-                "lr_org": cfg.lr_density_grid,
-            },
+        if self.fix_density:
+            grad_vars = [
             {
                 "params": self.app_line_time,
                 "lr": lr_scale * cfg.lr_app_grid,
@@ -112,36 +104,82 @@ class HexPlane(HexPlane_Base):
                 "lr_org": cfg.lr_app_grid,
             },
             {
-                "params": self.density_basis_mat.parameters(),
-                "lr": lr_scale * cfg.lr_density_nn,
-                "lr_org": cfg.lr_density_nn,
-            },
-            {
                 "params": self.app_basis_mat.parameters(),
                 "lr": lr_scale * cfg.lr_app_nn,
                 "lr_org": cfg.lr_app_nn,
             },
-        ]
-
-        if isinstance(self.app_regressor, torch.nn.Module):
-            grad_vars += [
-                {
-                    "params": self.app_regressor.parameters(),
-                    "lr": lr_scale * cfg.lr_app_nn,
-                    "lr_org": cfg.lr_app_nn,
-                }
             ]
 
-        if isinstance(self.density_regressor, torch.nn.Module):
-            grad_vars += [
+            if isinstance(self.app_regressor, torch.nn.Module):
+                grad_vars += [
+                    {
+                        "params": self.app_regressor.parameters(),
+                        "lr": lr_scale * cfg.lr_app_nn,
+                        "lr_org": cfg.lr_app_nn,
+                    }
+                ]
+        else :         
+            grad_vars = [
                 {
-                    "params": self.density_regressor.parameters(),
+                    "params": self.density_line_time,
+                    "lr": lr_scale * cfg.lr_density_grid,
+                    "lr_org": cfg.lr_density_grid,
+                },
+                {
+                    "params": self.density_plane,
+                    "lr": lr_scale * cfg.lr_density_grid,
+                    "lr_org": cfg.lr_density_grid,
+                },
+                {
+                    "params": self.app_line_time,
+                    "lr": lr_scale * cfg.lr_app_grid,
+                    "lr_org": cfg.lr_app_grid,
+                },
+                {
+                    "params": self.app_plane,
+                    "lr": lr_scale * cfg.lr_app_grid,
+                    "lr_org": cfg.lr_app_grid,
+                },
+                {
+                    "params": self.density_basis_mat.parameters(),
                     "lr": lr_scale * cfg.lr_density_nn,
                     "lr_org": cfg.lr_density_nn,
-                }
+                },
+                {
+                    "params": self.app_basis_mat.parameters(),
+                    "lr": lr_scale * cfg.lr_app_nn,
+                    "lr_org": cfg.lr_app_nn,
+                },
             ]
+    
+            if isinstance(self.app_regressor, torch.nn.Module):
+                grad_vars += [
+                    {
+                        "params": self.app_regressor.parameters(),
+                        "lr": lr_scale * cfg.lr_app_nn,
+                        "lr_org": cfg.lr_app_nn,
+                    }
+                ]
+    
+            if isinstance(self.density_regressor, torch.nn.Module):
+                grad_vars += [
+                    {
+                        "params": self.density_regressor.parameters(),
+                        "lr": lr_scale * cfg.lr_density_nn,
+                        "lr_org": cfg.lr_density_nn,
+                    }
+                ]
 
         return grad_vars
+    
+    def freeze_density(self):
+        for param in self.density_line_time:
+            param.requires_grad = False
+        for param in self.density_plane:
+            param.requires_grad = False
+        for param in self.density_basis_mat.parameters():
+            param.requires_grad = False
+        self.fix_density = True
 
     def compute_densityfeature(
         self, xyz_sampled: torch.Tensor, frame_time: torch.Tensor

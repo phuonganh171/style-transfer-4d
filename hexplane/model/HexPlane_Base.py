@@ -198,6 +198,9 @@ class HexPlane_Base(torch.nn.Module):
         # Regulartization settings.
         self.random_background = kwargs.get("random_background", False)
         self.depth_loss = kwargs.get("depth_loss", False)
+        
+    def turn_off_viewdep(self):
+        self.no_viewdep = True    
 
     def init_density_func(
         self, DensityMode, t_pe, pos_pe, view_pe, fea_pe, featureC, n_layers, device
@@ -480,12 +483,21 @@ class HexPlane_Base(torch.nn.Module):
             density_feature = self.compute_densityfeature(
                 xyz_sampled[ray_valid], frame_time[ray_valid]
             )
-            density_feature = self.density_regressor(
-                xyz_sampled[ray_valid],
-                viewdirs[ray_valid],
-                density_feature,
-                frame_time[ray_valid],
-            )
+            
+            if hasattr(self, "no_viewdep") and self.no_viewdep:
+                density_feature = self.density_regressor(
+                    xyz_sampled[ray_valid],
+                    torch.zeros_like(viewdirs[ray_valid]),
+                    density_feature,
+                    frame_time[ray_valid],
+                )
+            else:
+                density_feature = self.density_regressor(
+                    xyz_sampled[ray_valid],
+                    viewdirs[ray_valid],
+                    density_feature,
+                    frame_time[ray_valid],
+                )
             validsigma = self.feature2density(density_feature)
             sigma[ray_valid] = validsigma.view(-1)
         alpha, weight, bg_weight = raw2alpha(

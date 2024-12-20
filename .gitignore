@@ -129,3 +129,10 @@ dmypy.json
 .pyre/
 
 .vscode/
+
+#data
+data/
+log/
+logs/
+stylize/
+
