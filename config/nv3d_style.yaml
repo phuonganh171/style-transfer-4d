@@ -41,4 +41,4 @@ optim:
 render_test: True
 render_path: True
 stylize: True
-expname: nv3d_flame_salmon_style_test
+expname: nv3d_flame_salmon_style_wall_zoe

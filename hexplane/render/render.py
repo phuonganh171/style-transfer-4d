@@ -20,17 +20,18 @@ def OctreeRender_trilinear_fast(
     white_bg=True,
     is_train=False,
     device="cuda",
+    need_deltas = True,
 ):
     """
     Batched rendering function.
     """
-    rgbs, alphas, depth_maps, z_vals = [], [], [], []
+    rgbs, alphas, depth_maps, z_vals, deltas = [], [], [], [], []
     N_rays_all = rays.shape[0]
     for chunk_idx in range(N_rays_all // chunk + int(N_rays_all % chunk > 0)):
         rays_chunk = rays[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
         time_chunk = time[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
 
-        rgb_map, depth_map, alpha_map, z_val_map = model(
+        rgb_map, depth_map, alpha_map, z_val_map, delta = model(
             rays_chunk,
             time_chunk,
             is_train=is_train,
@@ -42,12 +43,26 @@ def OctreeRender_trilinear_fast(
         depth_maps.append(depth_map)
         alphas.append(alpha_map)
         z_vals.append(z_val_map)
+        if need_deltas: 
+           deltas.append(delta)
+    
+    if need_deltas and delta is not None:
+              return (
+        torch.cat(rgbs),
+        torch.cat(alphas),
+        torch.cat(depth_maps),
+        torch.cat(z_vals),
+        None,
+        torch.cat(deltas)
+    )
+               
     return (
         torch.cat(rgbs),
         torch.cat(alphas),
         torch.cat(depth_maps),
         torch.cat(z_vals),
         None,
+        None
     )
 
 
@@ -90,7 +105,7 @@ def evaluation(
         W, H = test_dataset.img_wh
         rays = samples.view(-1, samples.shape[-1])
         times = sample_times.view(-1, sample_times.shape[-1])
-        rgb_map, _, depth_map, _, _ = OctreeRender_trilinear_fast(
+        rgb_map, _, depth_map, _, _, _ = OctreeRender_trilinear_fast(
             rays,
             times,
             model,
@@ -99,6 +114,7 @@ def evaluation(
             ndc_ray=ndc_ray,
             white_bg=white_bg,
             device=device,
+            need_deltas=False
         )
         rgb_map = rgb_map.clamp(0.0, 1.0)
         rgb_map, depth_map = (
@@ -232,7 +248,7 @@ def evaluation_path(
         rays = val_rays[idx]
         time = val_times[idx]
         time = time.expand(rays.shape[0], 1)
-        rgb_map, _, depth_map, _, _ = OctreeRender_trilinear_fast(
+        rgb_map, _, depth_map, _, _, _ = OctreeRender_trilinear_fast(
             rays,
             time,
             model,
@@ -241,6 +257,7 @@ def evaluation_path(
             ndc_ray=ndc_ray,
             white_bg=white_bg,
             device=device,
+            need_deltas=False
         )
         rgb_map = rgb_map.clamp(0.0, 1.0)
 

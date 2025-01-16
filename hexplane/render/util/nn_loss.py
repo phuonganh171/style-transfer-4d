@@ -56,6 +56,14 @@ class VGG(torch.nn.Module):
 
         if not supress_assert:
             assert x.min() >= 0.0 and x.max() <= 1.0, "input is expected to be an image scaled between 0 and 1"
+            
+        # Check if input x is a depth map (1, 1, h,w)
+        if len(x.shape) == 4 and x.shape[1] == 1:
+            # Replicate the depth map along the channel dimension to make it [1, 3, h, w]
+            x = x.repeat(1, 3, 1, 1)
+            
+        # If the input has the shape [1, 3, h, w] already, no need to replicate
+        assert x.shape[1] == 3, "The input must have 3 channels after replication"       
 
         x = self.normalize(x)
         final_ix = max(layers)
@@ -298,12 +306,15 @@ class NNLoss(torch.nn.Module):
             x_feats = torch.cat([x_feats_all[ix_map[ix]] for ix in layers], 1)
             #ic(x_feats.shape) #[1, 256, 189, 252]
             s_feats = torch.cat([s_feats_all[ix_map[ix]] for ix in layers], 1)
-            if outputs_depth!=None and styles_depth!=None:
+            if outputs_depth is not None and styles_depth is not None:
                x_depth_feats = torch.cat([x_depth_feats_all[ix_map[ix]] for ix in layers], 1)
                #ic(x_depth_feats.shape) #[1, 256, 189, 252]
                s_depth_feats = torch.cat([s_depth_feats_all[ix_map[ix]] for ix in layers], 1)
             
             if "nn_with_depth_loss" in loss_names:
+                target_h, target_w = x_feats.shape[2], x_feats.shape[3]
+                x_depth_feats = F.interpolate(x_depth_feats, size=(target_h, target_w), mode='bilinear', align_corners=False)
+                
                 #concatenate rgb feature map and depth feature map along the channel dimension
                 x_with_depth_feats = torch.cat((x_feats, x_depth_feats), 1)
                 s_with_depth_feats = torch.cat((s_feats, s_depth_feats), 1)

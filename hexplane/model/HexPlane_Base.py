@@ -199,8 +199,13 @@ class HexPlane_Base(torch.nn.Module):
         self.random_background = kwargs.get("random_background", False)
         self.depth_loss = kwargs.get("depth_loss", False)
         
+        self.fix_density = False
+        
     def turn_off_viewdep(self):
-        self.no_viewdep = True    
+        self.no_viewdep = True  
+        
+    def warp_coordinates(self, xyz_sampled, need_delta):
+        pass
 
     def init_density_func(
         self, DensityMode, t_pe, pos_pe, view_pe, fea_pe, featureC, n_layers, device
@@ -450,6 +455,14 @@ class HexPlane_Base(torch.nn.Module):
         xyz_sampled, z_vals, ray_valid = self.sample_rays(
             rays_chunk[:, :3], viewdirs, is_train=is_train, N_samples=N_samples
         )
+        
+        # Apply deformation 
+        delta = None
+        result = self.warp_coordinates(xyz_sampled, True)
+        if result is not None: 
+           xyz_sampled, delta = self.warp_coordinates(xyz_sampled, True)
+           print("Applied deformation net")
+        
         dists = torch.cat(
             (z_vals[:, 1:] - z_vals[:, :-1], torch.zeros_like(z_vals[:, :1])), dim=-1
         )
@@ -530,14 +543,18 @@ class HexPlane_Base(torch.nn.Module):
         rgb_map = rgb_map.clamp(0, 1)
 
         # Calculate depth.
-        if self.depth_loss:
+        ''' if self.depth_loss:
             depth_map = torch.sum(weight * z_vals, -1)
             depth_map = depth_map + (1.0 - acc_map) * rays_chunk[..., -1]
         else:
             with torch.no_grad():
                 depth_map = torch.sum(weight * z_vals, -1)
-                depth_map = depth_map + (1.0 - acc_map) * rays_chunk[..., -1]
-        return rgb_map, depth_map, alpha, z_vals
+                depth_map = depth_map + (1.0 - acc_map) * rays_chunk[..., -1] '''
+                
+        depth_map = torch.sum(weight * z_vals, -1)
+        depth_map = depth_map + (1.0 - acc_map) * rays_chunk[..., -1]
+                
+        return rgb_map, depth_map, alpha, z_vals, delta
 
     @torch.no_grad()
     def updateEmptyMask(self, gridSize=(200, 200, 200), time_grid=64):
