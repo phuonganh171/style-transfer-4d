@@ -14,7 +14,7 @@ class System_Config:
 
 @dataclass
 class Model_Config:
-    model_name: str = "HexPlane_Slim"  # choose from "HexPlane", "HexPlane_Slim"
+    model_name: str = "HexPlane_Slim"  # choose from "HexPlane", "HexPlane_Slim", "HexPlane_Slim_Deform"
     N_voxel_init: int = 64 * 64 * 64  # initial voxel number
     N_voxel_final: int = 200 * 200 * 200  # final voxel number
     step_ratio: float = 0.5

@@ -16,6 +16,32 @@ from hexplane.model import init_model
 from config.config import Config
 from hexplane.dataloader import get_test_dataset, get_train_dataset
 
+def prepocess_style(style_img, H, W):
+    style_h, style_w = style_img.shape[:2]
+    ic(style_h, style_w)
+    content_long_side = max([H, W])
+    if style_h > style_w:
+        style_img = cv2.resize(
+            style_img,
+            (int(content_long_side / style_h * style_w), content_long_side),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        style_img = cv2.resize(
+            style_img,
+            (content_long_side, int(content_long_side / style_w * style_h)),
+            interpolation=cv2.INTER_AREA,
+        )
+
+    ic(H, W, style_h, style_w, style_img.shape[0], style_img.shape[1])
+
+    style_img = cv2.resize(
+        style_img,
+        (style_img.shape[1] // 2, style_img.shape[0] // 2),
+        interpolation=cv2.INTER_AREA,
+    )  # this is to replace the downsampling in optimization loop
+    return style_img
+
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 torch.set_default_dtype(torch.float32)
@@ -47,22 +73,24 @@ if cfg.style.style_multiview:
     cfg.style.style_img_multiview = style_dict["style_img_multiview"]
     cfg.style.multiview_img_cam_idx = style_dict["multiview_img_cam_idx"]
 
-# include temporal pseudo-references
+# style image
 from glob import glob
-style_img = imageio.imread('./data/style/style120/17.jpg').astype(np.float32) / 255.0
+style_img = imageio.imread('./data/style/styleD/wall.jpg').astype(np.float32) / 255.0
+depth_style_img = imageio.imread('./data/style/styleD/wall_depth.png').astype(np.float32)
 
-cfg.style.style_img = ['./data/style/style120/17.jpg']
+
+cfg.style.style_img = ['./data/style/styleD/wall.jpg']
 
 cfg.style.style_name = style_dict["style_name"]
-cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
-cfg.style.tmpl_idx_train = style_dict["tmpl_idx_train"]
+#cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+#cfg.style.tmpl_idx_train = style_dict["tmpl_idx_train"]
 cfg.style.ref_data_dir = "./dataset/neural_3D/{}".format(
     cfg.style.scene_name) if cfg.style.dataset_type == 'neural3D_NDC' else "./dataset/dnerf/{}".format(
     cfg.style.scene_name)
 
 cfg.style.out_dir = os.path.join(cfg.style.out_dir, cfg.style.dataset_type, cfg.style.scene_name, cfg.style.style_name)
 cfg.style.exchange_tmp = True
-cfg.style.fast = False
+cfg.style.fast = True
 
 ic(style_dict)
 ic(cfg.style.vgg_blocks)
@@ -72,8 +100,22 @@ os.makedirs(cfg.style.out_dir, exist_ok=True)
 logfolder = os.path.join(cfg.style.out_dir, cfg.expname)
 
 os.makedirs(logfolder, exist_ok=True)
+print("done create logfolder")
 
 summary_writer = SummaryWriter(logfolder)
+
+imageio.imwrite(
+        f'{logfolder}/style_image.png',
+        np.clip(style_img * 255.0, 0.0, 255.0).astype(np.uint8),
+    )
+min_depth = np.min(depth_style_img)
+max_depth = np.max(depth_style_img)
+depth_style_img = (depth_style_img - min_depth) / (max_depth - min_depth)
+depth_style_img = np.repeat(depth_style_img[:, :, np.newaxis], 3, axis=2)
+imageio.imwrite(
+        f'{logfolder}/style_depth.png',
+        np.clip(depth_style_img * 255.0, 0.0, 255.0).astype(np.uint8),
+    )
 
 
 with open(path.join(logfolder, "cfg.yaml"), "w") as f:
@@ -101,29 +143,27 @@ aabb = train_dataset.scene_bbox.to(device)
 HexPlane, reso_cur = init_model(cfg, aabb, near_far, device)
 ic("Loaded ckpt: ", cfg.systems.ckpt)
 
+HexPlane.add_fix_density_attr()
 # reinitialize appearance function
 # discard view-dependent rendering and apply a view-independent fitting on training views
 HexPlane.turn_off_viewdep()
 
 # freeze density function
-HexPlane.freeze_density()
+#HexPlane.freeze_density()
 
-
-###### resize style image such that its long side matches the long side of content images
 W, H = train_dataset.img_wh
-style_img = cv2.resize(style_img, (W, H), interpolation=cv2.INTER_CUBIC)
-
+style_img = prepocess_style(style_img,H,W)
 style_h, style_w = style_img.shape[:2]
 content_long_side = max([W, H])
 
 
-if cfg.style.fast:
+""" if cfg.style.fast:
     style_imgs_d = [cv2.resize(style_img, (style_w // 2, style_h // 2), cv2.INTER_AREA)]
     style_imgs_o = [torch.from_numpy(style_img).to(device=device)]
     style_imgs = [torch.from_numpy(m).to(device=device) for m in style_imgs_d]
 else:
     style_imgs_o = [torch.from_numpy(style_img).to(device=device)]
-    style_imgs = style_imgs_o
+    style_imgs = style_imgs_o """
 
 global_start_time = datetime.now()
 
@@ -133,7 +173,7 @@ batches_per_epoch = None
 batch_size = None
 
 
-if cfg.style.color_pre:
+""" if cfg.style.color_pre:
     cfg.style.loss_names = ["tcm_loss", "color_patch", "content_loss"]
     cfg.style.vgg_blocks = [2, 3, 4]
 else:
@@ -144,10 +184,12 @@ else:
 if cfg.style.dataset_type == "neural3D_NDC":
     tmpl_ids = list(range(300))
 elif cfg.style.dataset_type == "dnerf":
-    tmpl_ids = list(range(120))
+    tmpl_ids = list(range(120)) """
 
 # init trainer.
 style_img = torch.from_numpy(style_img).to(device=device)
+depth_style_img = torch.from_numpy(depth_style_img).to(device=device)
+
 trainer = StyleTrainer(
     HexPlane,
     cfg,
@@ -157,9 +199,10 @@ trainer = StyleTrainer(
     summary_writer,
     logfolder,
     device,
-    style_imgs_o,
-    tmpl_ids,
-    style_img
+    #style_imgs_o,
+    #tmpl_ids,
+    style_img,
+    depth_style_img
 )
 
 if cfg.style.dataset_type == "neural3D_NDC":

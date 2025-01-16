@@ -148,7 +148,9 @@ class HexPlane_Slim(HexPlane_Base):
                 ]
 
         return grad_vars
-    
+    def add_fix_density_attr(self):
+        self.fix_density = False
+        
     def freeze_density(self):
         for param in self.density_line_time:
             param.requires_grad = False

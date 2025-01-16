@@ -309,7 +309,7 @@ class Trainer:
                 train_dataset, iteration
             )
             # Render the rgb values of rays
-            rgb_map, alphas_map, depth_map, weights, uncertainty = renderer(
+            rgb_map, alphas_map, depth_map, weights, uncertainty, deltas = renderer(
                 rays_train,
                 frame_time,
                 model,
@@ -324,6 +324,10 @@ class Trainer:
             # Calculate the loss
             loss = torch.mean((rgb_map - rgb_train) ** 2)
             total_loss = loss
+            
+            if deltas is not None:
+               deformation_loss = torch.mean(torch.norm(deltas, dim=-1))  # L2-norm penalty for deformation to forced output to be zeros
+               total_loss += deformation_loss
 
             # Calculate the learning rate decay factor
             lr_factor = self.get_lr_decay_factor(iteration)

@@ -2,6 +2,7 @@ import torch
 
 from hexplane.model.HexPlane import HexPlane
 from hexplane.model.HexPlane_Slim import HexPlane_Slim
+from hexplane.model.HexPlane_Slim_Deform import HexPlane_Slim_Deform
 from hexplane.render.util.util import N_to_reso
 
 
