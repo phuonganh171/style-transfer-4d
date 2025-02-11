@@ -8,6 +8,20 @@ from torch.nn import functional as F
 from hexplane.model.mlp import General_MLP
 from hexplane.model.sh import eval_sh_bases
 
+class GradientScaler(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, colors, sigmas, ray_dist):
+       ctx.save_for_backward(ray_dist)
+       return colors, sigmas, ray_dist
+
+    @staticmethod
+    def backward(ctx, grad_output_colors, grad_output_sigmas, grad_output_ray_dist):
+       (ray_dist,) = ctx.saved_tensors
+       scaling = torch.square(ray_dist).clamp(0, 1)
+       #scaling = ray_dist.clamp(0, 1)
+       return grad_output_colors * scaling.unsqueeze(-1), grad_output_sigmas * scaling, grad_output_ray_dist
+   
+   
 
 def raw2alpha(sigma: torch.Tensor, dist: torch.Tensor) -> torch.Tensor:
     alpha = 1.0 - torch.exp(-sigma * dist)
@@ -513,9 +527,20 @@ class HexPlane_Base(torch.nn.Module):
                 )
             validsigma = self.feature2density(density_feature)
             sigma[ray_valid] = validsigma.view(-1)
+            
+        # Without scaling gradient    
         alpha, weight, bg_weight = raw2alpha(
             sigma, dists * self.distance_scale
         )  # alpha is the opacity, weight is the accumulated weight. bg_weight is the accumulated weight for last sampling point.
+        
+        
+        ''' # Gradient scaling on colors and densities.
+        scaled_rgb, scaled_sigma, _ = GradientScaler.apply(rgb, sigma, dists)
+        # Perform alpha compositing using scaled_sigma.
+        alpha, weight, bg_weight = raw2alpha(
+            scaled_sigma, dists * self.distance_scale
+        ) '''
+        
 
         # Compute appearance feature and rgb if there are valid rays (whose weight are above a threshold).
         app_mask = weight > self.rayMarch_weight_thres
@@ -541,6 +566,8 @@ class HexPlane_Base(torch.nn.Module):
                 size=(1, 3), device=rgb_map.device
             )
         rgb_map = rgb_map.clamp(0, 1)
+        
+        #TODO: return the maske out bg
 
         # Calculate depth.
         ''' if self.depth_loss:

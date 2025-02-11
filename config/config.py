@@ -138,12 +138,12 @@ class Optim_Config:
 
     batch_size: int = 4096
     n_iters: int = 25000
-    n_iters_style: int = 657000
+    n_iters_style: int = 659000
 
 @dataclass
 class Style_Config:
     ref_data_dir: str = ""
-    dataset_type: str = "neural3D_NDC"  # choose from "dnerf", "neural3D_NDC"
+    dataset_type: str = "dnerf"  # choose from "dnerf", "neural3D_NDC"
     scene_name: str = "coffee_martini"
     style_img: Optional[list] = None
     style_multiview: bool = False
@@ -157,7 +157,7 @@ class Style_Config:
 
     vgg_blocks: Optional[list] = None
     exchange_tmp: bool = True
-    fast: bool = True
+    fast: bool = False
     loss_names: Optional[list] = None
     content_weight: float = 0.005
     # content_weight: float = 0.0005

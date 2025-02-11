@@ -282,11 +282,11 @@ class NNLoss(torch.nn.Module):
             all_layers += block_indexes[block]
 
         x_feats_all = self.vgg.get_feats(outputs, all_layers)
-        if outputs_depth != None:
+        if outputs_depth is not None:
            x_depth_feats_all = self.vgg.get_feats(outputs_depth, all_layers)
         with torch.no_grad():
             s_feats_all = self.vgg.get_feats(styles, all_layers)
-            if styles_depth != None:
+            if styles_depth is not None:
                s_depth_feats_all = self.vgg.get_feats(styles_depth, all_layers)
             if "content_loss" in loss_names:
                 content_feats_all = self.vgg.get_feats(contents, all_layers)
@@ -322,7 +322,13 @@ class NNLoss(torch.nn.Module):
                 rgb_target_feats, depth_target_feats = torch.split(target_feats, int(target_feats.shape[1]/2), dim=1)
                 #loss
                 nn_with_depth_loss += cos_loss(x_feats, rgb_target_feats)
-                nn_with_depth_loss += cos_loss(x_depth_feats, depth_target_feats)
+                nn_with_depth_loss += (cos_loss(x_depth_feats, depth_target_feats))
+                
+                #bi
+                """ target_feats_2 = feat_replace(s_with_depth_feats, x_with_depth_feats)
+                rgb_target_feats_2, depth_target_feats_2 = torch.split(target_feats_2, int(target_feats.shape[1]/2), dim=1)
+                nn_with_depth_loss += cos_loss(s_feats, rgb_target_feats_2)
+                nn_with_depth_loss += cos_loss(s_depth_feats, depth_target_feats_2) """
                 
             if "nn_only_depth_loss" in loss_names:
                  target_depth_feats = feat_replace(x_depth_feats, s_depth_feats)

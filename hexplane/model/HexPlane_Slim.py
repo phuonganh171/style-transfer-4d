@@ -159,6 +159,15 @@ class HexPlane_Slim(HexPlane_Base):
         for param in self.density_basis_mat.parameters():
             param.requires_grad = False
         self.fix_density = True
+        
+    def unfreeze_density(self):
+        for param in self.density_line_time:
+            param.requires_grad = True
+        for param in self.density_plane:
+            param.requires_grad = True
+        for param in self.density_basis_mat.parameters():
+            param.requires_grad = True
+        self.fix_density = False    
 
     def compute_densityfeature(
         self, xyz_sampled: torch.Tensor, frame_time: torch.Tensor

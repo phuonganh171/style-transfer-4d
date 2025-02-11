@@ -75,11 +75,11 @@ if cfg.style.style_multiview:
 
 # style image
 from glob import glob
-style_img = imageio.imread('./data/style/styleD/wall.jpg').astype(np.float32) / 255.0
-depth_style_img = imageio.imread('./data/style/styleD/wall_depth.png').astype(np.float32)
+style_img = imageio.imread('./data/style/styleD/pearl.jpg').astype(np.float32) / 255.0
+depth_style_img = imageio.imread('./data/style/styleD/pearl_depth.png').astype(np.float32)
 
 
-cfg.style.style_img = ['./data/style/styleD/wall.jpg']
+cfg.style.style_img = ['./data/style/styleD/pearl.jpg']
 
 cfg.style.style_name = style_dict["style_name"]
 #cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
@@ -117,6 +117,8 @@ imageio.imwrite(
         np.clip(depth_style_img * 255.0, 0.0, 255.0).astype(np.uint8),
     )
 
+os.makedirs(f"{logfolder}/imgs_vis", exist_ok=True)
+
 
 with open(path.join(logfolder, "cfg.yaml"), "w") as f:
     OmegaConf.save(config=cfg, f=f)
@@ -150,6 +152,7 @@ HexPlane.turn_off_viewdep()
 
 # freeze density function
 #HexPlane.freeze_density()
+#HexPlane.unfreeze_density()
 
 W, H = train_dataset.img_wh
 style_img = prepocess_style(style_img,H,W)
@@ -190,6 +193,8 @@ elif cfg.style.dataset_type == "dnerf":
 style_img = torch.from_numpy(style_img).to(device=device)
 depth_style_img = torch.from_numpy(depth_style_img).to(device=device)
 
+print(test_dataset.white_bg)
+
 trainer = StyleTrainer(
     HexPlane,
     cfg,
@@ -210,3 +215,4 @@ if cfg.style.dataset_type == "neural3D_NDC":
 elif cfg.style.dataset_type == "dnerf":
     trainer.train(25000, "style")
 torch.save(HexPlane, os.path.join(logfolder, 'ckpt_style.pt'))
+
