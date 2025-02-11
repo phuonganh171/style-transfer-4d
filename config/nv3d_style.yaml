@@ -36,9 +36,9 @@ data:
 
 optim:
   n_iters: 650000
-  n_iters_style: 660000
+  n_iters_style: 659000
 
 render_test: True
 render_path: True
 stylize: True
-expname: nv3d_flame_salmon_style_wall_zoe
+expname: nv3d_flame_salmon_style_only_depth_test
