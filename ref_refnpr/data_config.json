@@ -1,13 +1,16 @@
 {
     "dataset_type": "neural3D_NDC",
-    "scene_name": "flame_salmon",
+    "scene_name": "ref_npr",
     "style_img": [
-        "./data/style/ref_npr/test000_pearl.jpg"
+        "./data/style/ref_npr/cook_spinach_star.jpg"
     ],
     "tmpl_idx_train": null,
     "tmpl_idx_test": [
         0
     ],
+    "tmpl_idx": [
+        0
+    ],
     "color_pre": true,
-    "style_name": "flame_salmon_refnpr_pearl"
+    "style_name": "pearl"
 }

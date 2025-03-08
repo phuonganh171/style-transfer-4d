@@ -138,7 +138,7 @@ class Optim_Config:
 
     batch_size: int = 4096
     n_iters: int = 25000
-    n_iters_style: int = 659000
+    n_iters_style: int = 655600
 
 @dataclass
 class Style_Config:
@@ -151,6 +151,7 @@ class Style_Config:
     multiview_img_cam_idx: Optional[list] = None
     tmpl_idx_train: Optional[list] = None
     tmpl_idx_test: Optional[list] = None
+    tmpl_idx: Optional[list] = None
     color_pre: bool = True
     style_name: str = ""
     out_dir: str = "./stylize/"
@@ -172,6 +173,8 @@ class Config:
     render_train: bool = False
     render_test: bool = True
     render_path: bool = False
+    render_specific_pose: bool = False
+    render_specific_time: bool = False
     
     stylize: bool = False
 

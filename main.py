@@ -10,14 +10,16 @@ from torch.utils.tensorboard import SummaryWriter
 from config.config import Config
 from hexplane.dataloader import get_test_dataset, get_train_dataset
 from hexplane.model import init_model
-from hexplane.render.render import evaluation, evaluation_path
+from hexplane.render.render import evaluation, evaluation_path, evaluation_specific_pose, evaluation_specific_time
 from hexplane.render.trainer import Trainer
+from hexplane.render.util.Sampling import cal_n_samples
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 torch.set_default_dtype(torch.float32)
 
 
-def render_test(cfg):
+
+""" def render_test(cfg):
     test_dataset = get_test_dataset(cfg, is_stack=True)
     ndc_ray = test_dataset.ndc_ray
     white_bg = test_dataset.white_bg
@@ -73,7 +75,182 @@ def render_test(cfg):
             ndc_ray=ndc_ray,
             white_bg=white_bg,
             device=device,
+        ) """
+        
+
+def render_test(cfg):
+    test_dataset = get_test_dataset(cfg, is_stack=True)
+    ndc_ray = test_dataset.ndc_ray
+    white_bg = test_dataset.white_bg
+
+    if not os.path.exists(cfg.systems.ckpt):
+        print("the ckpt path does not exists!!")
+        return
+
+    aabb = test_dataset.scene_bbox.to(device)
+    near_far = test_dataset.near_far
+
+    color_tf = None
+    HexPlane, reso_cur = init_model(cfg, aabb, near_far, device)
+    if hasattr(HexPlane, "color_tf"):
+        color_tf = HexPlane.color_tf.cpu()
+
+    if cfg.style.dataset_type == "neural3D_NDC":
+        nSamples = min(
+            cfg.model.nSamples,
+            cal_n_samples(reso_cur, cfg.model.step_ratio),
         )
+    elif cfg.style.dataset_type == "dnerf":
+        nSamples = -1
+
+    if cfg.stylize:
+        HexPlane.turn_off_viewdep()
+
+        # freeze density function
+        HexPlane.freeze_density()
+    logfolder = os.path.dirname(cfg.systems.ckpt)
+
+    if cfg.render_train:
+        import json
+        data_dir = cfg.style.ref_data_dir
+        if data_dir == "":
+            print("Please specify the ref data directory")
+            exit()
+        # load json file.
+        with open(os.path.join(data_dir, "data_config.json")) as fp:
+            style_dict = json.load(fp)
+
+        cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+        cfg.style.dataset_type = style_dict["dataset_type"]
+
+        os.makedirs(f"{logfolder}/imgs_train_all", exist_ok=True)
+        train_dataset = get_train_dataset(cfg, is_stack=True)
+        evaluation(
+            train_dataset,
+            HexPlane,
+            cfg,
+            f"{logfolder}/imgs_train_all/",
+            prefix="",
+            N_vis=-1,
+            N_samples=nSamples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+            color_tf=color_tf,
+        )
+
+    if cfg.render_test:
+        import json
+        data_dir = cfg.style.ref_data_dir
+        if data_dir == "":
+            print("Please specify the ref data directory")
+            exit()
+        # load json file.
+        with open(os.path.join(data_dir, "data_config.json")) as fp:
+            style_dict = json.load(fp)
+
+        cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+        cfg.style.dataset_type = style_dict["dataset_type"]
+
+        os.makedirs(f"{logfolder}/imgs_test_all", exist_ok=True)
+        evaluation(
+            test_dataset,
+            HexPlane,
+            cfg,
+            f"{logfolder}/imgs_test_all/",
+            prefix="test",
+            N_vis=-1,
+            N_samples=nSamples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+            color_tf=color_tf,
+        )
+
+    if cfg.render_path:
+        import json
+        data_dir = cfg.style.ref_data_dir
+        if data_dir == "":
+            print("Please specify the ref data directory")
+            exit()
+        # load json file.
+        with open(os.path.join(data_dir, "data_config.json")) as fp:
+            style_dict = json.load(fp)
+
+        cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+        cfg.style.dataset_type = style_dict["dataset_type"]
+
+        os.makedirs(f"{logfolder}/imgs_path_all", exist_ok=True)
+        evaluation_path(
+            test_dataset,
+            HexPlane,
+            cfg,
+            f"{logfolder}/imgs_path_all/",
+            prefix="test",
+            N_vis=-1,
+            N_samples=nSamples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+            color_tf=color_tf,
+        )
+
+    if cfg.render_specific_pose:
+        import json
+        data_dir = cfg.style.ref_data_dir
+        if data_dir == "":
+            print("Please specify the ref data directory")
+            exit()
+        # load json file.
+        with open(os.path.join(data_dir, "data_config.json")) as fp:
+            style_dict = json.load(fp)
+
+        cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+        cfg.style.dataset_type = style_dict["dataset_type"]
+
+        os.makedirs(f"{logfolder}/imgs_specific_pose", exist_ok=True)
+        evaluation_specific_pose(
+            test_dataset,
+            HexPlane,
+            cfg,
+            f"{logfolder}/imgs_specific_pose/",
+            prefix="test",
+            N_vis=-1,
+            N_samples=nSamples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+            color_tf=color_tf,
+        )
+
+    if cfg.render_specific_time:
+        import json
+        data_dir = cfg.style.ref_data_dir
+        if data_dir == "":
+            print("Please specify the ref data directory")
+            exit()
+        # load json file.
+        with open(os.path.join(data_dir, "data_config.json")) as fp:
+            style_dict = json.load(fp)
+
+        cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+        cfg.style.dataset_type = style_dict["dataset_type"]
+        train_dataset = get_train_dataset(cfg, is_stack=True)
+        os.makedirs(f"{logfolder}/imgs_specific_time", exist_ok=True)
+        evaluation_specific_time(
+            train_dataset,
+            HexPlane,
+            cfg,
+            f"{logfolder}/imgs_specific_time/",
+            prefix="",
+            N_vis=-1,
+            N_samples=nSamples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+            color_tf=color_tf,
+        )
+        
 
 
 def reconstruction(cfg):

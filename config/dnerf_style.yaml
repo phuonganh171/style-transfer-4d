@@ -24,7 +24,7 @@ model:
 
 
 data:
-  datadir: "./data/dnerf_data/hook"
+  datadir: "./data/dnerf_data/trex"
   scene_bbox_min: [-1.5, -1.5, -1.5]
   scene_bbox_max: [1.5, 1.5, 1.5]
   downsample: 2.0
@@ -32,13 +32,13 @@ data:
 optim:
   n_iters: 25000
   lr_decay_type: "exp"
-  n_iters_style: 30000
-#  n_iters_style: 29000
+  n_iters_style: 25600
+  #n_iters_style: 29000
 
 render_test: True
 render_path: True
 stylize: True
-expname: dnerf_style_hook_only_depth_5000_test_13
+expname: dnerf_style_trex_pearl_color
 
 # dnerf_style_hook_only_depth_5000_test_3: full depth content loss
 # 2: 0.005*content_depth_loss
@@ -52,6 +52,14 @@ expname: dnerf_style_hook_only_depth_5000_test_13
 # 10: like 8, 5*tv_depth_loss -> dont reduce artifacts much, blurry
 # 11: like 8, scale grad linear -> not so much difference to 8
 # 12: like 8, 2*tv_depth_loss -> do not better than 8
-# 13: like 8, 2*tv_depth_loss and 5*depth_content_loss -> running
+# 13: like 8, 2*tv_depth_loss and 5*depth_content_loss -> ok, kinda same as 15
 # 14: like 15, more iteration 35000 -> meh
 # 15: like 8, 5*depth_content_loss -> better as 8, artifacts are less visible
+# 16: like 8, 10*depth_content_loss -> less srtifacts as 8, less geo details as 8
+# 17: like 8, 10*depth_content_loss, 35000 iterations -> ok
+
+# 18: like 8, aply masked bg to the depth map ->
+
+# 19: like 8, white bg mask,  10*depth_content_loss -> X
+
+# dnerf_style_hook_depth_first_5000_test_17_pearl: use 17 as base then transfer color

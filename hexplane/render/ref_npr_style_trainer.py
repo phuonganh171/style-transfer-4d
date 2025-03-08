@@ -336,7 +336,7 @@ class StyleTrainer:
                         rays = samples.view(-1, samples.shape[-1])
                         times = times.view(-1, times.shape[-1])
 
-                    rgb_map, _, _, _, _, _ = renderer(
+                    rgb_map, _, _, _, _ = renderer(
                         rays,
                         times,
                         model,
@@ -359,7 +359,7 @@ class StyleTrainer:
                         else:
                             raise NotImplementedError
 
-                        rgb_map, _, _, _, _, _ = renderer(
+                        rgb_map, _, _, _, _ = renderer(
                             rays,
                             times,
                             model,
@@ -426,7 +426,7 @@ class StyleTrainer:
                     train_dataset, iteration
                 )
                 # Render the rgb values of rays
-                rgb_map, alphas_map, depth_map, weights, uncertainty,_ = renderer(
+                rgb_map, alphas_map, depth_map, weights, uncertainty= renderer(
                     rays_train,
                     frame_time,
                     model,
@@ -490,7 +490,7 @@ class StyleTrainer:
                     times_tmpl = times[idx]
 
                 # Render the rgb values of rays
-                rgb_map, _, _, _, _, _ = renderer(
+                rgb_map, _, _, _, _= renderer(
                     rays_tmpl,
                     times_tmpl,
                     model,
@@ -558,7 +558,7 @@ class StyleTrainer:
                 times_tmpl = related_times[idx]
                 tmpl_gt_sample = related_rays_gt[idx]
 
-                rgb_map, depth_map, _, _, _, _ = renderer(
+                rgb_map, depth_map, _, _, _ = renderer(
                     rays_tmpl,
                     times_tmpl,
                     model,
@@ -575,7 +575,7 @@ class StyleTrainer:
 
                 def compute_image_loss(rgb_gt):
                     with torch.no_grad():
-                        rgb_pred, _, _, _, _, _ = renderer(
+                        rgb_pred, _, _, _, _ = renderer(
                             rays_train,
                             times_train,
                             model,
@@ -719,7 +719,7 @@ class StyleTrainer:
             if optim_type == 'style':
                 rgb_pred_grad, loss_dict = compute_image_loss(rgb_gt)
                 for batch_start in range(0, H * W, self.cfg.optim.batch_size):
-                    rgb_pred, alphas_map, depth_map, weights, uncertainty, _ = renderer(
+                    rgb_pred, alphas_map, depth_map, weights, uncertainty = renderer(
                         rays_train[batch_start:batch_start + self.cfg.optim.batch_size],
                         times_train[batch_start:batch_start + self.cfg.optim.batch_size],
                         model, chunk=self.cfg.optim.batch_size,
