@@ -1,0 +1,65 @@
+systems:
+  basedir: "./logs"
+  add_timestamp: False
+  vis_every: 200
+
+model:
+  model_name: "HexPlane"
+  N_voxel_init: 262144
+  time_grid_init: 16
+  time_grid_final: 24
+  upsampling_type: unaligned
+  upsample_list: [3000, 6000, 9000]
+  update_emptymask_list: [4000, 8000, 10000]
+  fusion_one: "multiply"
+  fusion_two: "multiply"
+  init_scale: 0.9
+  init_shift: 0.5
+  density_dim: 8
+  DensityMode: "general_MLP"
+
+#  TV_weight_density: 0.0
+#  TV_weight_app: 0.0005
+##  TV_weight_app: 0.5
+
+
+data:
+  datadir: "./data/dnerf_data/trex"
+  scene_bbox_min: [-1.5, -1.5, -1.5]
+  scene_bbox_max: [1.5, 1.5, 1.5]
+  downsample: 2.0
+
+optim:
+  n_iters: 25000
+  lr_decay_type: "exp"
+  n_iters_style: 25600
+  #n_iters_style: 29000
+
+render_test: True
+render_path: True
+stylize: True
+expname: trex_refnpr_skull
+
+# dnerf_style_hook_only_depth_5000_test_3: full depth content loss
+# 2: 0.005*content_depth_loss
+# 4: 5*tv_depth_loss
+# 5: white_bg = True, all loss weights = 1
+# 7: normalize depth map
+# 8: 1 - rendered depth map -> ok but still have floating artifacts (artifacts have right geo tho)
+
+# 9: like 8, add scale grad -> no artifacts, no geo transfer -> X
+
+# 10: like 8, 5*tv_depth_loss -> dont reduce artifacts much, blurry
+# 11: like 8, scale grad linear -> not so much difference to 8
+# 12: like 8, 2*tv_depth_loss -> do not better than 8
+# 13: like 8, 2*tv_depth_loss and 5*depth_content_loss -> ok, kinda same as 15
+# 14: like 15, more iteration 35000 -> meh
+# 15: like 8, 5*depth_content_loss -> better as 8, artifacts are less visible
+# 16: like 8, 10*depth_content_loss -> less srtifacts as 8, less geo details as 8
+# 17: like 8, 10*depth_content_loss, 35000 iterations -> ok
+
+# 18: like 8, aply masked bg to the depth map ->
+
+# 19: like 8, white bg mask,  10*depth_content_loss -> X
+
+# dnerf_style_hook_depth_first_5000_test_17_pearl: use 17 as base then transfer color

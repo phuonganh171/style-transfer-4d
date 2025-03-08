@@ -136,4 +136,15 @@ log/
 logs/
 stylize/
 token.txt
+ZoeDepth/
+SinGAN/
+met3r/
+dnerf_ckpt/
+nv3d_ckpt/
+temp*/
+s-dyrf/
+mast3r/
+dust3r/
+met3r/
+alfred_notes/
 

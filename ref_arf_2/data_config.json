@@ -1,0 +1,14 @@
+{
+    "dataset_type": "neural3D_NDC", 
+    "scene_name": "arf",
+    "style_img": [
+        ".data/style/styleD/blue_flower.jpg"
+    ],
+    "tmpl_idx_train": null,
+    "tmpl_idx_test": [
+        0
+    ],
+    "color_pre": true,
+    "style_name": "demo"
+}
+

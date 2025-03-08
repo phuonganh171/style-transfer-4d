@@ -261,6 +261,7 @@ class Neural3D_NDC_Dataset(Dataset):
         )
         poses[..., 3] /= scale_factor
 
+        self.poses = torch.FloatTensor(poses)
         # Sample N_views poses for validation - NeRF-like camera trajectory.
         N_views = 120
         self.val_poses = get_spiral(poses, self.near_fars, N_views=N_views)
@@ -305,7 +306,7 @@ class Neural3D_NDC_Dataset(Dataset):
             )
             all_times = torch.stack(all_times, 0)
             all_rays = torch.stack(all_rays, 0)
-            #breakpoint()
+            # breakpoint()
             print("stack performed")
             N_cam, N_time, N_rays, C = all_imgs.shape
             self.image_stride = N_rays
@@ -319,6 +320,7 @@ class Neural3D_NDC_Dataset(Dataset):
         else:
             index = self.eval_index
             video_imgs = []
+            count = 300
             video_frames = cv2.VideoCapture(videos[index])
             while video_frames.isOpened():
                 ret, video_frame = video_frames.read()
@@ -328,12 +330,13 @@ class Neural3D_NDC_Dataset(Dataset):
                     if self.downsample != 1.0:
                         img = video_frame.resize(self.img_wh, Image.LANCZOS)
                     img = self.transform(img)
-                    video_imgs += [img.view(3, -1).permute(1, 0)]
+                    if len(video_imgs) < count:
+                        video_imgs += [img.view(3, -1).permute(1, 0)]
                 else:
                     break
             video_imgs = torch.stack(video_imgs, 0)
             video_times = torch.tensor(
-                [i / (len(video_imgs) - 1) for i in range(len(video_imgs))]
+                [i / (count - 1) for i in range(count)]
             )
             video_imgs = video_imgs[0 :: self.eval_step]
             video_times = video_times[0 :: self.eval_step]
@@ -406,6 +409,22 @@ class Neural3D_NDC_Dataset(Dataset):
                 }
 
         return sample
+    
+    def get_specific_pose(self, specific_poses):
+        render_poses = torch.stack([self.poses[i] for i in specific_poses], dim=0).repeat(120, 1, 1)
+        render_times = torch.linspace(0.0, 1.0, render_poses.shape[0]) * 2.0 - 1.0
+        return render_poses, self.time_scale * render_times
+
+    def get_specific_pose_rays(self, specific_poses):
+        val_poses, val_times = self.get_specific_pose(specific_poses)
+        rays_all = []  # initialize list to store [rays_o, rays_d]
+
+        for i in range(val_poses.shape[0]):
+            c2w = torch.FloatTensor(val_poses[i])
+            rays_o, rays_d = get_rays(self.directions, c2w)  # both (h*w, 3)
+            rays = torch.cat([rays_o, rays_d], 1)  # (h*w, 6)
+            rays_all.append(rays)
+        return rays_all, torch.FloatTensor(val_times)
 
     def get_val_pose(self):
         render_poses = self.val_poses

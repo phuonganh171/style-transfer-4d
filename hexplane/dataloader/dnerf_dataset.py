@@ -201,10 +201,13 @@ class DNerfDataset(Dataset):
             if self.downsample != 1.0:
                 img = img.resize(self.img_wh, Image.LANCZOS)
             img = self.transform(img)  # (4, h, w)
-            img = img.view(4, -1).permute(1, 0)  # (h*w, 4) RGBA
-            img = img[:, :3] * img[:, -1:] + (
-                1 - img[:, -1:]
-            )  # blend A to RGB, white background
+            if img.shape[0] == 4:
+                img = img.view(4, -1).permute(1, 0)  # (h*w, 4) RGBA
+                img = img[:, :3] * img[:, -1:] + (
+                    1 - img[:, -1:]
+                )  # blend A to RGB, white background
+            else:
+                img = img.view(3, -1).permute(1, 0)
             self.all_rgbs += [img]
 
             rays_o, rays_d = get_rays(self.directions, c2w)  # Get rays, both (h*w, 3).
@@ -256,15 +259,38 @@ class DNerfDataset(Dataset):
         """
         Get validation poses and times (NeRF-like rotating cameras poses).
         """
+        # render_poses = torch.stack(
+        #     [
+        #         pose_spherical(angle, -30.0, 4.0)
+        #         for angle in np.linspace(-180, 180, 40 + 1)[:-1]
+        #     ],
+        #     0,
+        # )
         render_poses = torch.stack(
             [
                 pose_spherical(angle, -30.0, 4.0)
-                for angle in np.linspace(-180, 180, 40 + 1)[:-1]
+                for angle in np.linspace(-180, 180, 120 + 1)[:-1]
             ],
             0,
         )
         render_times = torch.linspace(0.0, 1.0, render_poses.shape[0]) * 2.0 - 1.0
         return render_poses, self.time_scale * render_times
+
+    def get_specific_pose(self, specific_poses):
+        render_poses = torch.stack([self.poses[i] for i in specific_poses], dim=0).repeat(120, 1, 1)
+        render_times = torch.linspace(0.0, 1.0, render_poses.shape[0]) * 2.0 - 1.0
+        return render_poses, self.time_scale * render_times
+
+    def get_specific_pose_rays(self, specific_poses):
+        val_poses, val_times = self.get_specific_pose(specific_poses)
+        rays_all = []  # initialize list to store [rays_o, rays_d]
+
+        for i in range(val_poses.shape[0]):
+            c2w = torch.FloatTensor(val_poses[i])
+            rays_o, rays_d = get_rays(self.directions, c2w)  # both (h*w, 3)
+            rays = torch.cat([rays_o, rays_d], 1)  # (h*w, 6)
+            rays_all.append(rays)
+        return rays_all, torch.FloatTensor(val_times)
 
     def get_val_rays(self):
         """

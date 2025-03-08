@@ -10,7 +10,7 @@ from hexplane.render.util.metric import rgb_lpips, rgb_ssim
 from hexplane.render.util.util import visualize_depth_numpy
 
 
-def OctreeRender_trilinear_fast(
+''' def OctreeRender_trilinear_fast(
     rays,
     time,
     model,
@@ -31,7 +31,7 @@ def OctreeRender_trilinear_fast(
         rays_chunk = rays[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
         time_chunk = time[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
 
-        rgb_map, depth_map, alpha_map, z_val_map, delta = model(
+        rgb_map, depth_map, alpha_map, z_val_map, delta, bg_mask = model(
             rays_chunk,
             time_chunk,
             is_train=is_train,
@@ -39,6 +39,11 @@ def OctreeRender_trilinear_fast(
             ndc_ray=ndc_ray,
             N_samples=N_samples,
         )
+        
+        # Apply masked bg to mask out the bg
+        if white_bg:
+            depth_map[bg_mask] = 0
+            
         rgbs.append(rgb_map)
         depth_maps.append(depth_map)
         alphas.append(alpha_map)
@@ -63,6 +68,48 @@ def OctreeRender_trilinear_fast(
         torch.cat(z_vals),
         None,
         None
+    ) '''
+    
+
+def OctreeRender_trilinear_fast(
+    rays,
+    time,
+    model,
+    chunk=4096,
+    N_samples=-1,
+    ndc_ray=False,
+    white_bg=True,
+    is_train=False,
+    device="cuda",
+):
+    """
+    Batched rendering function.
+    """
+    rgbs, alphas, depth_maps, z_vals, acc = [], [], [], [], []
+    N_rays_all = rays.shape[0]
+    for chunk_idx in range(N_rays_all // chunk + int(N_rays_all % chunk > 0)):
+        rays_chunk = rays[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
+        time_chunk = time[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
+
+        rgb_map, depth_map, alpha_map, z_val_map, acc_map, _, _ = model(
+            rays_chunk,
+            time_chunk,
+            is_train=is_train,
+            white_bg=white_bg,
+            ndc_ray=ndc_ray,
+            N_samples=N_samples,
+        )
+        rgbs.append(rgb_map)
+        depth_maps.append(depth_map)
+        alphas.append(alpha_map)
+        z_vals.append(z_val_map)
+        acc.append(acc_map)
+    return (
+        torch.cat(rgbs),
+        torch.cat(alphas),
+        torch.cat(depth_maps),
+        torch.cat(z_vals),
+        torch.cat(acc),
     )
 
 
@@ -79,6 +126,7 @@ def evaluation(
     ndc_ray=False,
     compute_extra_metrics=True,
     device="cuda",
+    color_tf=None,
 ):
     """
     Evaluate the model on the test rays and compute metrics.
@@ -87,6 +135,8 @@ def evaluation(
     msssims, ssims, l_alex, l_vgg = [], [], [], []
     os.makedirs(savePath, exist_ok=True)
     os.makedirs(savePath + "/rgbd", exist_ok=True)
+    if cfg.style.dataset_type == "dnerf":
+        os.makedirs(savePath + "/mask", exist_ok=True)
 
     try:
         tqdm._instances.clear()
@@ -105,7 +155,7 @@ def evaluation(
         W, H = test_dataset.img_wh
         rays = samples.view(-1, samples.shape[-1])
         times = sample_times.view(-1, sample_times.shape[-1])
-        rgb_map, _, depth_map, _, _, _ = OctreeRender_trilinear_fast(
+        rgb_map, _, depth_map, _, acc_map = OctreeRender_trilinear_fast(
             rays,
             times,
             model,
@@ -114,13 +164,25 @@ def evaluation(
             ndc_ray=ndc_ray,
             white_bg=white_bg,
             device=device,
-            need_deltas=False
         )
         rgb_map = rgb_map.clamp(0.0, 1.0)
-        rgb_map, depth_map = (
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map.cpu()
+        #     rgb_map = torch.cat([rgb_map, torch.ones_like(rgb_map[:, 0:1])], dim=1) @ color_tf[:3, :4].t()
+        #     rgb_map = rgb_map.clamp(0.0, 1.0)
+
+        rgb_map, depth_map, acc_map = (
             rgb_map.reshape(H, W, 3).cpu(),
             depth_map.reshape(H, W).cpu(),
+            acc_map.reshape(H, W).cpu(),
         )
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+
+        if cfg.style.dataset_type == "dnerf":
+            mask = (acc_map.numpy() * 255).astype("uint8")
 
         depth_map, _ = visualize_depth_numpy(depth_map.numpy(), near_far)
         if "depth" in data.keys():
@@ -159,6 +221,8 @@ def evaluation(
             imageio.imwrite(f"{savePath}/{prefix}{idx:03d}_gt.png", gt_rgb_map)
             rgb_map = np.concatenate((rgb_map, depth_map), axis=1)
             imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}.png", rgb_map)
+            if cfg.style.dataset_type == "dnerf":
+                imageio.imwrite(f"{savePath}/mask/{idx:03d}.png", mask)
             if depth is not None:
                 rgb_map = np.concatenate((gt_rgb_map, gt_depth), axis=1)
                 imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}_gt.png", rgb_map)
@@ -167,23 +231,23 @@ def evaluation(
         f"{savePath}/{prefix}video.mp4",
         np.stack(rgb_maps),
         fps=30,
-        format="FFMPEG",
-        quality=10,
+        # format="FFMPEG",
+        quality=8,
     )
     imageio.mimwrite(
         f"{savePath}/{prefix}depthvideo.mp4",
         np.stack(depth_maps),
-        format="FFMPEG",
+        # format="FFMPEG",
         fps=30,
-        quality=10,
+        quality=8,
     )
     if depth is not None:
         imageio.mimwrite(
             f"{savePath}/{prefix}_gt_depthvideo.mp4",
             np.stack(gt_depth_maps),
-            format="FFMPEG",
+            # format="FFMPEG",
             fps=30,
-            quality=10,
+            quality=8,
         )
 
     if PSNRs:
@@ -227,6 +291,7 @@ def evaluation_path(
     ndc_ray=False,
     compute_extra_metrics=True,
     device="cuda",
+    color_tf=None,
 ):
     """
     Evaluate the model on the valiation rays.
@@ -234,6 +299,8 @@ def evaluation_path(
     rgb_maps, depth_maps = [], []
     os.makedirs(savePath, exist_ok=True)
     os.makedirs(savePath + "/rgbd", exist_ok=True)
+    if cfg.style.dataset_type == "dnerf":
+        os.makedirs(savePath + "/mask", exist_ok=True)
 
     try:
         tqdm._instances.clear()
@@ -248,7 +315,7 @@ def evaluation_path(
         rays = val_rays[idx]
         time = val_times[idx]
         time = time.expand(rays.shape[0], 1)
-        rgb_map, _, depth_map, _, _, _ = OctreeRender_trilinear_fast(
+        rgb_map, _, depth_map, _, acc_map = OctreeRender_trilinear_fast(
             rays,
             time,
             model,
@@ -257,14 +324,25 @@ def evaluation_path(
             ndc_ray=ndc_ray,
             white_bg=white_bg,
             device=device,
-            need_deltas=False
         )
         rgb_map = rgb_map.clamp(0.0, 1.0)
 
-        rgb_map, depth_map = (
+        # if color_tf is not None:
+        #     rgb_map = rgb_map.cpu()
+        #     rgb_map = torch.cat([rgb_map, torch.ones_like(rgb_map[:, 0:1])], dim=1) @ color_tf[:3, :4].t()
+        #     rgb_map = rgb_map.clamp(0.0, 1.0)
+
+        rgb_map, depth_map, acc_map = (
             rgb_map.reshape(H, W, 3).cpu(),
             depth_map.reshape(H, W).cpu(),
+            acc_map.reshape(H, W).cpu(),
         )
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+
+        if cfg.style.dataset_type == "dnerf":
+            mask = (acc_map.numpy() * 255).astype("uint8")
 
         depth_map, _ = visualize_depth_numpy(depth_map.numpy(), near_far)
 
@@ -276,6 +354,198 @@ def evaluation_path(
             imageio.imwrite(f"{savePath}/{prefix}{idx:03d}.png", rgb_map)
             rgb_map = np.concatenate((rgb_map, depth_map), axis=1)
             imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}.png", rgb_map)
+            if cfg.style.dataset_type == "dnerf":
+                imageio.imwrite(f"{savePath}/mask/{idx:03d}.png", mask)
+
+    imageio.mimwrite(
+        f"{savePath}/{prefix}video.mp4", np.stack(rgb_maps), fps=30, quality=8
+    )
+    imageio.mimwrite(
+        f"{savePath}/{prefix}depthvideo.mp4", np.stack(depth_maps), fps=30, quality=8
+    )
+
+    return 0
+
+
+@torch.no_grad()
+def evaluation_specific_pose(
+    test_dataset,
+    model,
+    cfg,
+    savePath=None,
+    N_vis=5,
+    prefix="",
+    N_samples=-1,
+    white_bg=False,
+    ndc_ray=False,
+    compute_extra_metrics=True,
+    device="cuda",
+    color_tf=None,
+):
+    """
+    Evaluate the model on the valiation rays.
+    """
+    rgb_maps, depth_maps = [], []
+    os.makedirs(savePath, exist_ok=True)
+    os.makedirs(savePath + "/rgbd", exist_ok=True)
+    if cfg.style.dataset_type == "dnerf":
+        os.makedirs(savePath + "/mask", exist_ok=True)
+
+    try:
+        tqdm._instances.clear()
+    except Exception:
+        pass
+    ################################
+    # get specific pose
+    specific_poses = cfg.style.tmpl_idx_test
+    ################################
+    near_far = test_dataset.near_far
+    # val_rays, val_times = test_dataset.get_val_rays()
+    val_rays, val_times = test_dataset.get_specific_pose_rays(specific_poses)
+
+    for idx in tqdm(range(val_times.shape[0])):
+        W, H = test_dataset.img_wh
+        rays = val_rays[idx]
+        time = val_times[idx]
+        time = time.expand(rays.shape[0], 1)
+        rgb_map, _, depth_map, _, acc_map = OctreeRender_trilinear_fast(
+            rays,
+            time,
+            model,
+            chunk=8192,
+            N_samples=N_samples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+        )
+        rgb_map = rgb_map.clamp(0.0, 1.0)
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map.cpu()
+        #     rgb_map = torch.cat([rgb_map, torch.ones_like(rgb_map[:, 0:1])], dim=1) @ color_tf[:3, :4].t()
+        #     rgb_map = rgb_map.clamp(0.0, 1.0)
+
+        rgb_map, depth_map, acc_map = (
+            rgb_map.reshape(H, W, 3).cpu(),
+            depth_map.reshape(H, W).cpu(),
+            acc_map.reshape(H, W).cpu(),
+        )
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+
+        if cfg.style.dataset_type == "dnerf":
+            mask = (acc_map.numpy() * 255).astype("uint8")
+
+        depth_map, _ = visualize_depth_numpy(depth_map.numpy(), near_far)
+
+        rgb_map = (rgb_map.numpy() * 255).astype("uint8")
+
+        rgb_maps.append(rgb_map)
+        depth_maps.append(depth_map)
+        if savePath is not None:
+            if cfg.style.scene_name == "lego":
+                imageio.imwrite(f"{savePath}/{prefix}{idx}.png", rgb_map)
+                rgb_map = np.concatenate((rgb_map, depth_map), axis=1)
+                imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx}.png", rgb_map)
+            else:
+                imageio.imwrite(f"{savePath}/{prefix}{idx:03d}.png", rgb_map)
+                rgb_map = np.concatenate((rgb_map, depth_map), axis=1)
+                imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}.png", rgb_map)
+            if cfg.style.dataset_type == "dnerf":
+                imageio.imwrite(f"{savePath}/mask/{idx:03d}.png", mask)
+
+    imageio.mimwrite(
+        f"{savePath}/{prefix}video.mp4", np.stack(rgb_maps), fps=30, quality=8
+    )
+    imageio.mimwrite(
+        f"{savePath}/{prefix}depthvideo.mp4", np.stack(depth_maps), fps=30, quality=8
+    )
+
+    return 0
+
+
+@torch.no_grad()
+def evaluation_specific_time(
+    test_dataset,
+    model,
+    cfg,
+    savePath=None,
+    N_vis=5,
+    prefix="",
+    N_samples=-1,
+    white_bg=False,
+    ndc_ray=False,
+    compute_extra_metrics=True,
+    device="cuda",
+    color_tf=None,
+):
+    """
+    Evaluate the model on the valiation rays.
+    """
+    rgb_maps, depth_maps = [], []
+    os.makedirs(savePath, exist_ok=True)
+    os.makedirs(savePath + "/rgbd", exist_ok=True)
+    if cfg.style.dataset_type == "dnerf":
+        os.makedirs(savePath + "/mask", exist_ok=True)
+
+    try:
+        tqdm._instances.clear()
+    except Exception:
+        pass
+
+    near_far = test_dataset.near_far
+    val_rays, val_times = test_dataset.get_val_rays()
+
+    sample_times = torch.FloatTensor([(0.5) * 2.0 - 1.0]) * test_dataset.time_scale
+    val_times = sample_times.expand(val_times.shape[0], 1)
+
+    for idx in tqdm(range(val_times.shape[0])):
+        W, H = test_dataset.img_wh
+        rays = val_rays[idx]
+        time = val_times[idx]
+        time = time.expand(rays.shape[0], 1)
+        rgb_map, _, depth_map, _, acc_map = OctreeRender_trilinear_fast(
+            rays,
+            time,
+            model,
+            chunk=8192,
+            N_samples=N_samples,
+            ndc_ray=ndc_ray,
+            white_bg=white_bg,
+            device=device,
+        )
+        rgb_map = rgb_map.clamp(0.0, 1.0)
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map.cpu()
+        #     rgb_map = torch.cat([rgb_map, torch.ones_like(rgb_map[:, 0:1])], dim=1) @ color_tf[:3, :4].t()
+        #     rgb_map = rgb_map.clamp(0.0, 1.0)
+
+        rgb_map, depth_map, acc_map = (
+            rgb_map.reshape(H, W, 3).cpu(),
+            depth_map.reshape(H, W).cpu(),
+            acc_map.reshape(H, W).cpu(),
+        )
+
+        # if color_tf is not None:
+        #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+
+        if cfg.style.dataset_type == "dnerf":
+            mask = (acc_map.numpy() * 255).astype("uint8")
+
+        depth_map, _ = visualize_depth_numpy(depth_map.numpy(), near_far)
+
+        rgb_map = (rgb_map.numpy() * 255).astype("uint8")
+
+        rgb_maps.append(rgb_map)
+        depth_maps.append(depth_map)
+        if savePath is not None:
+            imageio.imwrite(f"{savePath}/{prefix}{idx:03d}.png", rgb_map)
+            rgb_map = np.concatenate((rgb_map, depth_map), axis=1)
+            imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}.png", rgb_map)
+            if cfg.style.dataset_type == "dnerf":
+                imageio.imwrite(f"{savePath}/mask/{idx:03d}.png", mask)
 
     imageio.mimwrite(
         f"{savePath}/{prefix}video.mp4", np.stack(rgb_maps), fps=30, quality=8

@@ -17,8 +17,8 @@ class GradientScaler(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_output_colors, grad_output_sigmas, grad_output_ray_dist):
        (ray_dist,) = ctx.saved_tensors
-       scaling = torch.square(ray_dist).clamp(0, 1)
-       #scaling = ray_dist.clamp(0, 1)
+       #scaling = (torch.square(ray_dist)).clamp(0, 1)
+       scaling = ray_dist.clamp(0, 1)
        return grad_output_colors * scaling.unsqueeze(-1), grad_output_sigmas * scaling, grad_output_ray_dist
    
    
@@ -528,18 +528,18 @@ class HexPlane_Base(torch.nn.Module):
             validsigma = self.feature2density(density_feature)
             sigma[ray_valid] = validsigma.view(-1)
             
-        # Without scaling gradient    
+        """ # Without scaling gradient    
         alpha, weight, bg_weight = raw2alpha(
             sigma, dists * self.distance_scale
         )  # alpha is the opacity, weight is the accumulated weight. bg_weight is the accumulated weight for last sampling point.
+         """
         
-        
-        ''' # Gradient scaling on colors and densities.
+        # Gradient scaling on colors and densities.
         scaled_rgb, scaled_sigma, _ = GradientScaler.apply(rgb, sigma, dists)
         # Perform alpha compositing using scaled_sigma.
         alpha, weight, bg_weight = raw2alpha(
             scaled_sigma, dists * self.distance_scale
-        ) '''
+        )
         
 
         # Compute appearance feature and rgb if there are valid rays (whose weight are above a threshold).
@@ -567,7 +567,10 @@ class HexPlane_Base(torch.nn.Module):
             )
         rgb_map = rgb_map.clamp(0, 1)
         
-        #TODO: return the maske out bg
+        background_mask = None
+        """ #TODO: return the maske out bg
+        if white_bg:
+           background_mask = acc_map < 1e-3 """
 
         # Calculate depth.
         ''' if self.depth_loss:
@@ -581,7 +584,7 @@ class HexPlane_Base(torch.nn.Module):
         depth_map = torch.sum(weight * z_vals, -1)
         depth_map = depth_map + (1.0 - acc_map) * rays_chunk[..., -1]
                 
-        return rgb_map, depth_map, alpha, z_vals, delta
+        return rgb_map, depth_map, alpha, z_vals, acc_map, delta, background_mask
 
     @torch.no_grad()
     def updateEmptyMask(self, gridSize=(200, 200, 200), time_grid=64):
