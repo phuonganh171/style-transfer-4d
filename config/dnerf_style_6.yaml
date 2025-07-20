@@ -24,7 +24,7 @@ model:
 
 
 data:
-  datadir: "./data/dnerf_data/trex"
+  datadir: "./data/dnerf_data/jumpingjacks"
   scene_bbox_min: [-1.5, -1.5, -1.5]
   scene_bbox_max: [1.5, 1.5, 1.5]
   downsample: 2.0
@@ -38,7 +38,7 @@ optim:
 render_test: True
 render_path: True
 stylize: True
-expname: trex_refnpr_skull
+expname: jumpingjacks_refnpr_skull
 
 # dnerf_style_hook_only_depth_5000_test_3: full depth content loss
 # 2: 0.005*content_depth_loss

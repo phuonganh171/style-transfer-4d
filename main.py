@@ -368,7 +368,7 @@ if __name__ == "__main__":
     torch.manual_seed(cfg.systems.seed)
     torch.cuda.manual_seed(cfg.systems.seed)
 
-    if cfg.render_only and (cfg.render_test or cfg.render_path):
+    if cfg.render_only and (cfg.render_test or cfg.render_path or cfg.render_train):
         # Inference only.
         render_test(cfg)
     else:

@@ -21,7 +21,7 @@ model:
 
 
 data:
-  datadir: "./data/flame_salmon_1"
+  datadir: "./data/coffee_martini"
   dataset_name: neural3D_NDC
   scene_bbox_min: [-2.5, -2.0, -1.0]
   scene_bbox_max: [2.5, 2.0, 1.0]
@@ -36,9 +36,11 @@ data:
 
 optim:
   n_iters: 650000
-  n_iters_style: 655600
+  n_iters_style: 657000
 
 render_test: True
 render_path: True
+render_train: False
+
 stylize: True
-expname: nv3d_flame_salmon_leaf
+expname: nv3d_coffee_martini_geo_demo

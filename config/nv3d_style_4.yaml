@@ -40,5 +40,7 @@ optim:
 
 render_test: True
 render_path: True
+render_train: False
+
 stylize: True
-expname: nv3d_flame_salmon_new_ckpt_only_depth_square_gradient_demo_pearl
+expname: nv3d_flame_salmon_1_geo

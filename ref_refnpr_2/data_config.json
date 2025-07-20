@@ -1,8 +1,8 @@
 {
-    "dataset_type": "dnerf",
+    "dataset_type": "neural3D_NDC",
     "scene_name": "ref_npr",
     "style_img": [
-        "./data/style/ref_npr/trex_wall.jpg"
+        "./data/style/ref_npr/coffee_martini_12.jpg"
     ],
     "tmpl_idx_train": null,
     "tmpl_idx_test": [

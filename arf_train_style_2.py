@@ -1,5 +1,5 @@
-import imageio
 import torch.optim
+import imageio
 import json
 import os
 from os import path

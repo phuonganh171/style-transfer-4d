@@ -1,8 +1,8 @@
 {
     "dataset_type": "dnerf",
-    "scene_name": "flame_steak",
+    "scene_name": "demo_new",
     "style_img": [
-        ".data/style/style120/17.jpg"
+        "data/style/styleD/pearl.jpg"
     ],
     "tmpl_idx_train": null,
     "tmpl_idx_test": [
@@ -12,5 +12,5 @@
         0
     ],
     "color_pre": true,
-    "style_name": "demo"
+    "style_name": "dnerf"
 }

@@ -35,7 +35,8 @@ class HexPlane_Slim_Deform(HexPlane_Base):
     def __init__(self, aabb, gridSize, device, time_grid, near_far, **kargs):
         super().__init__(aabb, gridSize, device, time_grid, near_far, **kargs)
         assert (
-            self.DensityMode == "plain" and self.density_dim == 1
+            #self.DensityMode == "plain" and self.density_dim == 1
+            self.DensityMode == "general_MLP"
         )  # Assume we directly calculate densities from HexPlane without MLPs.
         self.fix_density = False
         

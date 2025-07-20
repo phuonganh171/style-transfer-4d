@@ -55,7 +55,7 @@ class StyleTrainer:
         logfolder,
         device,
         style_img,
-        depth_style_img
+        style_img_path
         
     ):
         self.model = model
@@ -69,7 +69,7 @@ class StyleTrainer:
         #self.style_imgs_o = style_imgs_o
         #self.tmpl_ids = tmpl_ids
         self.style_img = style_img
-        self.depth_style_img = depth_style_img
+        self.style_img_path = style_img_path
         
         # Zoe Model
         torch.hub.help("intel-isl/MiDaS", "DPT_BEiT_L_384", force_reload=True)
@@ -280,7 +280,7 @@ class StyleTrainer:
 
         ndc_ray = train_dataset.ndc_ray  # if the rays are in NDC
         white_bg = test_dataset.white_bg  # if the background is white
-        print(white_bg)
+        #print(white_bg)
 
         # Calculate the number of samples for each ray based on the current resolution.
         nSamples = min(
@@ -391,6 +391,11 @@ class StyleTrainer:
             grad_vars, betas=(self.cfg.optim.beta1, self.cfg.optim.beta2)
         )
         
+        W, H = train_dataset.img_wh
+        # Random noise for depth map
+        depth_noise = torch.randn(H, W).to(self.device)
+        depth_noise_np = depth_noise.detach().cpu().numpy()
+        np.save(f"{self.logfolder}/depth_noise_raw.npy", depth_noise_np)
                         
         for iteration in pbar:
             if optim_type == 'rgb':
@@ -434,8 +439,6 @@ class StyleTrainer:
                 rays_train = samples.view(-1, samples.shape[-1])
                 rgb_gt = gt_rgb.view(-1, gt_rgb.shape[-1])
                 times_train = sample_times.view(-1, sample_times.shape[-1])
-                
-                
                 
                 
                 """ rays_train, rgb_train, frame_time, depth = self.sample_data(
@@ -493,7 +496,7 @@ class StyleTrainer:
                 
                 def prepocess_style_tensor(style_img_tensor):
                     style_h, style_w = style_img_tensor.shape[-2:]
-                    ic(style_h, style_w)
+                    #ic(style_h, style_w)
                     content_long_side = max([H, W])
                     if style_h > style_w:
                        new_h = content_long_side
@@ -510,8 +513,24 @@ class StyleTrainer:
                 
                     return style_img_tensor
                 
+                
                 def normalize_depth(depth_map):
                     return (depth_map - depth_map.min()) / (depth_map.max() - depth_map.min())
+                
+                
+                def standardize_depth(depth_map, epsilon=1e-6):
+                    """
+                    Standardizes a depth map (z-score)
+                    """
+                    mean = depth_map.mean()
+                    std = depth_map.std()
+
+                    if std < epsilon:
+                        return torch.zeros_like(depth_map) # Avoid division by zero
+
+                    standardized_map = (depth_map - mean) / std
+                    return standardized_map 
+
                 
                 
                 # compute_image_loss(rgb_gt)
@@ -545,43 +564,52 @@ class StyleTrainer:
 
                         rgb_pred = rgb_pred.view(H, W, 3).permute(2, 0, 1).unsqueeze(0).contiguous()
                         rgb_gt = rgb_gt.view(H, W, 3).permute(2, 0, 1).unsqueeze(0).contiguous().to(self.device)
+                        rgb_pred_np = rgb_pred.cpu().numpy()
+                        np.save(f"{self.logfolder}/rgb_pred.npy", rgb_pred_np)  
                         
                         depth_map = depth_map.view(H,W).contiguous()
-                        depth_map_np = normalize_depth(depth_map).cpu().numpy()  # Convert to NumPy array
-                        np.save(f"{self.logfolder}/depth_map.npy", depth_map_np)  # Save as .npy file
+                        depth_map_np = (depth_map).cpu().numpy()  
+                        np.save(f"{self.logfolder}/depth_map.npy", depth_map_np)  
                         
                         
                         depth_map_gt = depth_map_gt.view(H,W).contiguous()
-                        depth_map_gt_np = depth_map_gt.cpu().numpy()  # Convert to NumPy array
-                        np.save(f"{self.logfolder}/depth_map_gt.npy", depth_map_gt_np)  # Save as .npy file
+                        depth_map_gt_np = depth_map_gt.cpu().numpy()  
+                        np.save(f"{self.logfolder}/depth_map_gt.npy", depth_map_gt_np) 
+                        
                         
                     # Get style depth map using Zoe
-                    style_image = Image.open("./data/style/styleD/leaf.jpg").convert("RGB")
-                    
-                    """ # Resize the image to a smaller size (e.g., 50% smaller)
-                    new_size = (style_image.width // 2, style_image.height // 2)
-                    style_image = style_image.resize(new_size, Image.LANCZOS)  # Use high-quality downscaling """
-                    
+                    style_image = Image.open(self.style_img_path).convert("RGB")
                     style_depth_tensor = self.zoe.infer_pil(style_image, output_type="tensor").to(self.device) 
                     style_depth_zoe = style_depth_tensor
                     
-                    #ic(self.style_img.shape)
-                    #self.style_img = self.style_img.permute(2, 0, 1).unsqueeze(0)
-                    """ # Resize the image to a smaller size (e.g., 50% smaller)
-                    self.style_img = F.interpolate(self.style_img, scale_factor=0.5, mode='bilinear', align_corners=False) """
-                    
+                   
                     # Resize zoe style image
                     style_depth_zoe = prepocess_style_tensor(style_depth_zoe.unsqueeze(0).unsqueeze(0))
-                    style_depth_zoe_np = style_depth_zoe.cpu().numpy()  # Convert to NumPy array
-                    np.save(f"{self.logfolder}/style_depth_zoe.npy", style_depth_zoe_np)  # Save as .npy file
+                    style_depth_zoe_np = style_depth_zoe.cpu().numpy() 
+                    np.save(f"{self.logfolder}/style_depth_zoe.npy", style_depth_zoe_np)  
                     
                     
                     # For dnerf dataset we have to first normalize the depth map because depth map from zoe has
                     # range in 1 and dnerf depth map is -1 till 5
+                    
+                    
+                    # Maske only the top half
+                    ####--------------------------------------------------------------------------
+                    # Create mask for top half
+                    mask = torch.zeros_like(rgb_pred)
+                    _, _, H_img, W_img = rgb_pred.shape
+                    mask[:, :, :H_img // 2, :] = 1.0  # Top half is 1
+
+                    # Apply the mask to rgb_pred and depth_map
+                    rgb_pred_masked = rgb_pred * mask
+                    rgb_gt_masked = rgb_gt * mask
+
+                    depth_map_masked = depth_map.unsqueeze(0).unsqueeze(0) * mask[:, :1, :, :]
+                    ####--------------------------------------------------------------------------
                 
 
-                    #rgb_pred.requires_grad_(True)
-                    depth_map.requires_grad_(True)
+                    rgb_pred.requires_grad_(True)
+                    #depth_map.requires_grad_(True)
                     
                     # tv loss for rgb
                     w_variance = torch.mean(torch.pow(rgb_pred[:, :, :, :-1] - rgb_pred[:, :, :, 1:], 2))
@@ -596,7 +624,7 @@ class StyleTrainer:
                     if self.cfg.style.dataset_type == "dnerf":
                         style_depth_zoe = normalize_depth(style_depth_zoe)
                         if self.cfg.style.fast:
-                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss = nnfm_loss_fn(
+                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss, gram_loss_depth, sinkkorn_loss_depth, sinkkorn_loss_all = nnfm_loss_fn(
                                 outputs=F.interpolate(
                                     rgb_pred,
                                     size=None,
@@ -604,10 +632,10 @@ class StyleTrainer:
                                     mode="bilinear",
                                 ),
                                 styles=self.style_img.permute(2, 0, 1).unsqueeze(0),
-                                outputs_depth = 1.0 - normalize_depth(depth_map).unsqueeze(0).unsqueeze(0),
+                                outputs_depth = 1.0 - normalize_depth((depth_map + 0.01 * depth_noise)).unsqueeze(0).unsqueeze(0),
                                 styles_depth = 1.0 - style_depth_zoe,
                                 blocks=[2,],
-                                loss_names=[ "content_loss", "nn_only_depth_loss"],
+                                loss_names=[ "nn_with_depth_loss"],
                                 contents=F.interpolate(
                                     rgb_gt,
                                     size=None,
@@ -616,19 +644,19 @@ class StyleTrainer:
                                 ),
                             )
                         else:
-                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss = nnfm_loss_fn(
+                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss, gram_loss_depth, sinkkorn_loss_depth, sinkkorn_loss_all = nnfm_loss_fn(
                                 outputs=rgb_pred,
                                 styles=self.style_img.permute(2, 0, 1).unsqueeze(0),
-                                outputs_depth = 1.0 - normalize_depth(depth_map).unsqueeze(0).unsqueeze(0),
+                                outputs_depth = 1.0 - normalize_depth((depth_map + 0.01 * depth_noise)).unsqueeze(0).unsqueeze(0),
                                 styles_depth = 1.0 - style_depth_zoe,
                                 blocks=[2,],
-                                loss_names=[ "content_loss","nn_only_depth_loss"],
+                                loss_names=[ "nn_with_depth_loss"],
                                 contents=rgb_gt,
                             )
                             
                     else:
                         if self.cfg.style.fast:
-                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss = nnfm_loss_fn(
+                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss, gram_loss_depth, sinkkorn_loss_depth, sinkkorn_loss_all = nnfm_loss_fn(
                                 outputs=F.interpolate(
                                     rgb_pred,
                                     size=None,
@@ -636,10 +664,10 @@ class StyleTrainer:
                                     mode="bilinear",
                                 ),
                                 styles=self.style_img.permute(2, 0, 1).unsqueeze(0),
-                                outputs_depth = (depth_map).unsqueeze(0).unsqueeze(0),
-                                styles_depth = style_depth_zoe,
+                                outputs_depth = normalize_depth((depth_map).unsqueeze(0).unsqueeze(0)),
+                                styles_depth = normalize_depth(style_depth_zoe),
                                 blocks=[2,],
-                                loss_names=[ "content_loss", "nn_only_depth_loss"],
+                                loss_names=[ "nn_loss_delete"],
                                 contents=F.interpolate(
                                     rgb_gt,
                                     size=None,
@@ -648,13 +676,13 @@ class StyleTrainer:
                                 ),
                             )
                         else:
-                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss = nnfm_loss_fn(
+                            nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss, gram_loss_depth, sinkkorn_loss_depth, sinkkorn_loss_all = nnfm_loss_fn(
                                 outputs=rgb_pred,
                                 styles=self.style_img.permute(2, 0, 1).unsqueeze(0),
-                                outputs_depth = (depth_map).unsqueeze(0).unsqueeze(0),
-                                styles_depth = style_depth_zoe,
+                                outputs_depth = normalize_depth((depth_map).unsqueeze(0).unsqueeze(0)),
+                                styles_depth = normalize_depth(style_depth_zoe),
                                 blocks=[2,],
-                                loss_names=[ "content_loss","nn_only_depth_loss"],
+                                loss_names=[ "nn_loss_delete"],
                                 contents=rgb_gt,
                             )
                                 
@@ -662,53 +690,33 @@ class StyleTrainer:
                     
                     # default: 0.005 * content_loss    
                     content_loss = 0.005 * content_loss
-                    depth_content_loss = torch.mean((depth_map - depth_map_gt) ** 2)
-                    depth_content_loss = depth_content_loss
+                    # depth_content_loss = torch.mean((depth_map - depth_map_gt) ** 2)
+                    # depth_content_loss = depth_content_loss
 
                     
-                    """ # rotation 
-                    # geo
-                    if (iteration // 100) % 2 == 0:
-                        model.unfreeze_density()
-                        rgb_pred.requires_grad_(False) 
-                        depth_map.requires_grad_(True) 
-                        all_loss = nn_only_depth_loss + content_loss + img_tv_loss
-                    # color  
-                    else:
-                        model.freeze_density()
-                        depth_map.requires_grad_(False)
-                        rgb_pred.requires_grad_(True)
-                        all_loss = nn_loss + content_loss + img_tv_loss """
                         
                     if self.cfg.style.dataset_type == "dnerf":
-                        all_loss = nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
-                         
-                        #all_loss = nn_only_depth_loss + content_loss + img_tv_loss 
-                    else:         
-                        all_loss = nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
+                        all_loss = nn_loss 
+                        #all_loss = nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
+                        #all_loss = nn_only_depth_loss  + depth_content_loss 
+                        #all_loss = nn_loss + 7*nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
                         
-                        #all_loss = nn_only_depth_loss + content_loss + img_tv_loss
+                    else:   
+                        all_loss = nn_loss   
+                        #all_loss = nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + depth_content_loss
+                        #all_loss = nn_only_depth_loss  + depth_content_loss 
+                        #all_loss = nn_loss + 7*nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
                         
                     #all_loss =  nn_loss + content_loss + img_tv_loss
                     all_loss.backward()
                     
-                    """ rgb_pred_grad = 0
-                    if rgb_pred.requires_grad:
-                       rgb_pred_grad = rgb_pred.grad.squeeze(0).permute(1, 2, 0).contiguous().clone().detach().view(-1, 3)
+                    
+                    #rgb_pred_grad = 0
+                    rgb_pred_grad = rgb_pred.grad.squeeze(0).permute(1, 2, 0).contiguous().clone().detach().view(-1, 3)
                     rgb_pred = rgb_pred.squeeze(0).permute(1, 2, 0).contiguous().clone().detach()
                     
                     depth_map_grad = 0
-                    if depth_map.requires_grad:
-                       depth_map_grad = depth_map.grad.view(-1).contiguous().clone().detach()
-                    depth_map = depth_map.contiguous().clone().detach() """
-                    
-                    
-                    rgb_pred_grad = 0
-                    #rgb_pred_grad = rgb_pred.grad.squeeze(0).permute(1, 2, 0).contiguous().clone().detach().view(-1, 3)
-                    rgb_pred = rgb_pred.squeeze(0).permute(1, 2, 0).contiguous().clone().detach()
-                    
-                    #depth_map_grad = 0
-                    depth_map_grad = depth_map.grad.view(-1).contiguous().clone().detach()
+                    #depth_map_grad = depth_map.grad.view(-1).contiguous().clone().detach()
                     depth_map = depth_map.contiguous().clone().detach()
                     
                     
@@ -803,12 +811,12 @@ class StyleTrainer:
                         times_train[batch_start:batch_start + self.cfg.optim.batch_size],
                         model, chunk=self.cfg.optim.batch_size,
                         N_samples=nSamples, white_bg=white_bg, ndc_ray=ndc_ray, device=self.device, is_train=True)
-                    #if rgb_pred.requires_grad:
-                    #    #print("updated rgb")
-                    #    rgb_pred.backward(rgb_pred_grad[batch_start:batch_start + self.cfg.optim.batch_size], retain_graph=True)
-                    if depth_map.requires_grad:
-                        #print("updated depth map")
-                        depth_map.backward(depth_map_grad[batch_start:batch_start + self.cfg.optim.batch_size])  
+                    if rgb_pred.requires_grad:
+                        #print(f"updated rgb: {rgb_pred_grad[batch_start:batch_start + self.cfg.optim.batch_size]}")
+                        rgb_pred.backward(rgb_pred_grad[batch_start:batch_start + self.cfg.optim.batch_size], retain_graph=True)
+                    # if depth_map.requires_grad:
+                    #     #print(f"updated depth ma {depth_map_grad[batch_start:batch_start + self.cfg.optim.batch_size]}")
+                    #     depth_map.backward(depth_map_grad[batch_start:batch_start + self.cfg.optim.batch_size])  
             optimizer.step()
 
             try:

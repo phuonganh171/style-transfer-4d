@@ -192,7 +192,81 @@ class HexPlane(HexPlane_Base):
             param.requires_grad = True
         for param in self.density_basis_mat.parameters():
             param.requires_grad = True
-        self.fix_density = False        
+        self.fix_density = False
+        
+        
+    def freeze_planes_and_unfreeze_mlps(self):
+        """
+        Freezes all parameters of the model and then unfreezes only the
+        parameters of the density and appearance MLP regressors.
+        """
+        print("Freezing HexPlane grids and unfreezing MLPs...")
+        # 1. Freeze all parameters in the model
+        for param in self.density_line_time:
+            param.requires_grad = False
+        for param in self.density_plane:
+            param.requires_grad = False
+        for param in self.density_basis_mat.parameters():
+            param.requires_grad = False
+        
+        for param in self.app_line_time:
+            param.requires_grad = False
+        for param in self.app_plane:
+            param.requires_grad = False
+        for param in self.app_basis_mat.parameters():
+            param.requires_grad = False    
+            
+        # 2. Unfreeze the density MLP parameters, if it's an MLP
+        if isinstance(self.density_regressor, torch.nn.Module):
+            print("  - Unfreezing Density MLP.")
+            for param in self.density_regressor.parameters():
+                param.requires_grad = True
+        else:
+            print("  - Density regressor is not an MLP, no parameters to unfreeze.")
+            print()
+
+        # 3. Unfreeze the appearance MLP parameters, if it's an MLP
+        if isinstance(self.app_regressor, torch.nn.Module):
+            print("  - Unfreezing Appearance MLP.")
+            for param in self.app_regressor.parameters():
+                param.requires_grad = True
+        else:
+            print("  - Appearance regressor is not an MLP, no parameters to unfreeze.")    
+
+    
+    
+    def freeze_time_planes_and_unfreeze_mlps_and_planes(self):
+        """
+        Freezes all parameters of the model and then unfreezes only the
+        parameters of the density and appearance MLP regressors.
+        """
+        print("Freezing HexPlane grids and unfreezing MLPs...")
+        # 1. Freeze all time planes in the model
+        for param in self.density_line_time:
+            param.requires_grad = False
+        
+        for param in self.app_line_time:
+            param.requires_grad = False    
+            
+        # 2. Unfreeze the density MLP parameters, if it's an MLP
+        if isinstance(self.density_regressor, torch.nn.Module):
+            print("  - Unfreezing Density MLP.")
+            for param in self.density_regressor.parameters():
+                param.requires_grad = True
+        else:
+            print("  - Density regressor is not an MLP, no parameters to unfreeze.")
+            print()
+
+        # 3. Unfreeze the appearance MLP parameters, if it's an MLP
+        if isinstance(self.app_regressor, torch.nn.Module):
+            print("  - Unfreezing Appearance MLP.")
+            for param in self.app_regressor.parameters():
+                param.requires_grad = True
+        else:
+            print("  - Appearance regressor is not an MLP, no parameters to unfreeze.")    
+
+                
+                
 
     def compute_densityfeature(
         self, xyz_sampled: torch.Tensor, frame_time: torch.Tensor

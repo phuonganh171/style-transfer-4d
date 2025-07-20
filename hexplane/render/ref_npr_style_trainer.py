@@ -403,20 +403,21 @@ class StyleTrainer:
             grad_vars, betas=(self.cfg.optim.beta1, self.cfg.optim.beta2)
         )
 
-        num_dict = glob.glob(os.path.join(self.cfg.style.out_dir, "color_corr", "color_corr_*.pt"))
+        num_dict = glob.glob(os.path.join(self.cfg.style.out_dir, self.cfg.expname, "color_corr", "color_corr_*.pt"))
+        ic(num_dict)
         related_rays_gts = []
         if self.cfg.style.dataset_type == "neural3D_NDC":
             all_dict_index = list(range(0, len(num_dict)))
             random.shuffle(all_dict_index)
 
-            for i in range(0, len(num_dict) // 3):
+            for i in range(0, len(num_dict)):
                 related_rays_gt = torch.load(
-                    os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
+                    os.path.join(self.cfg.style.out_dir, self.cfg.expname, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
                 related_rays_gts.append(related_rays_gt)
         elif self.cfg.style.dataset_type == "dnerf":
             for i in range(0, len(num_dict)):
                 related_rays_gt = torch.load(
-                    os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{i}.pt")).reshape(-1, 3)
+                    os.path.join(self.cfg.style.out_dir,self.cfg.expname, "color_corr", f"color_corr_{i}.pt")).reshape(-1, 3)
                 related_rays_gts.append(related_rays_gt)
 
         for iteration in pbar:
@@ -441,6 +442,7 @@ class StyleTrainer:
                 # Calculate the loss
                 loss = torch.mean((rgb_map - rgb_train) ** 2)
                 total_loss = loss
+                
             elif optim_type == 'style':
                 if self.cfg.style.dataset_type == "neural3D_NDC":
                     if iteration <= self.cfg.optim.n_iters + 1000:
@@ -459,11 +461,11 @@ class StyleTrainer:
                 rays_train = samples.view(-1, samples.shape[-1])
                 rgb_gt = gt_rgb.view(-1, gt_rgb.shape[-1])
                 times_train = sample_times.view(-1, sample_times.shape[-1])
-
-                total_loss = 0
+                
 
                 tmpl_id = np.random.choice(self.tmpl_ids)
-                tmpl_id = 0
+                tmpl_id= 0
+                
                 if self.cfg.style.dataset_type == "neural3D_NDC":
                     data = test_dataset[tmpl_id]
                     samples, gt_rgb, sample_times = data["rays"], data["rgbs"], data["time"]
@@ -504,26 +506,28 @@ class StyleTrainer:
 
                 # Calculate the loss
                 loss = torch.mean((rgb_map - tmpl_gt_sample) ** 2)
-                total_loss += loss
+                total_loss = loss
 
-                """ if self.cfg.style.dataset_type == "neural3D_NDC":
+                #
+                if self.cfg.style.dataset_type == "neural3D_NDC":
                     if iteration == self.cfg.optim.n_iters + 1666:
                         del related_rays_gts[:]
                         gc.collect()
-                        for i in range(len(num_dict) // 3, len(num_dict) // 3 * 2):
+                        for i in range(len(num_dict)):
                             related_rays_gt = torch.load(
-                                os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
+                                os.path.join(self.cfg.style.out_dir, self.cfg.expname, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
                             related_rays_gts.append(related_rays_gt)
                     elif iteration == self.cfg.optim.n_iters + 1666 + 1666:
                         del related_rays_gts[:]
                         gc.collect()
-                        for i in range(len(num_dict) // 3 * 2, len(num_dict)):
+                        for i in range(len(num_dict)):
                             related_rays_gt = torch.load(
-                                os.path.join(self.cfg.style.out_dir, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
+                                os.path.join(self.cfg.style.out_dir,self.cfg.expname, "color_corr", f"color_corr_{all_dict_index[i]}.pt")).reshape(-1, 3)
                             related_rays_gts.append(related_rays_gt)
 
                 if self.cfg.style.dataset_type == "neural3D_NDC":
-                    related_rays_gt = related_rays_gts[tmpl_id % (len(num_dict) // 3)]
+                    related_rays_gt = related_rays_gts[tmpl_id % (len(num_dict))]
+                    #related_rays_gt = related_rays_gts[tmpl_id % (len(num_dict) // 3)]
                 elif self.cfg.style.dataset_type == "dnerf":
                     related_rays_gt = related_rays_gts[tmpl_id % len(num_dict)]
 
@@ -571,7 +575,8 @@ class StyleTrainer:
                 )
 
                 loss = torch.mean((rgb_map - tmpl_gt_sample) ** 2)
-                total_loss += loss """
+                total_loss += loss
+                #
 
                 def compute_image_loss(rgb_gt):
                     with torch.no_grad():
@@ -605,8 +610,8 @@ class StyleTrainer:
                                 mode="bilinear",
                             ),
                             styles=None,
-                            blocks=self.cfg.style.vgg_blocks,
-                            loss_names=self.cfg.style.loss_names,
+                            blocks=[2,3,4],
+                            loss_names=["tcm_loss"],
                             contents=F.interpolate(
                                 rgb_gt,
                                 size=None,
@@ -618,8 +623,8 @@ class StyleTrainer:
                         loss_dict = nnfm_loss_fn(
                             outputs=rgb_pred,
                             styles=None,
-                            blocks=self.cfg.style.vgg_blocks,
-                            loss_names=self.cfg.style.loss_names,
+                            blocks=[2,3,4],
+                            loss_names=["tcm_loss"],
                             contents=rgb_gt,
                         )
 

@@ -76,9 +76,8 @@ if cfg.style.style_multiview:
 
 # style image
 from glob import glob
-style_img = imageio.imread('./data/style/styleD/leaf.jpg').astype(np.float32) / 255.0
+style_img = imageio.imread(cfg.style.style_img[0]).astype(np.float32) / 255.0
 
-cfg.style.style_img = ['./data/style/styleD/leaf.jpg']
 
 cfg.style.style_name = style_dict["style_name"]
 
@@ -161,6 +160,10 @@ batch_size = None
 
 # init trainer.
 style_img = torch.from_numpy(style_img).to(device=device)
+# If grayscale, convert (H, W) → (H, W, 3)
+if style_img.ndim == 2:
+    style_img = style_img.unsqueeze(-1)  # (H, W, 1)
+    style_img = style_img.repeat(1, 1, 3)  # (H, W, 3)
 
 print(style_img.shape)
 

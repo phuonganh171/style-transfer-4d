@@ -227,6 +227,7 @@ class HexPlane_Base(torch.nn.Module):
         """
         Initialize density regression function.
         """
+        print(DensityMode)
         if (
             DensityMode == "plain"
         ):  # Use extracted features directly from HexPlane as density.
@@ -259,6 +260,7 @@ class HexPlane_Base(torch.nn.Module):
         """
         Initialize appearance regression function.
         """
+        print(AppMode)
         if AppMode == "SH":  # Use Spherical Harmonics SH to render appearance.
             self.app_regressor = SHRender
         elif AppMode == "RGB":  # Use RGB to render appearance.
@@ -528,18 +530,18 @@ class HexPlane_Base(torch.nn.Module):
             validsigma = self.feature2density(density_feature)
             sigma[ray_valid] = validsigma.view(-1)
             
-        """ # Without scaling gradient    
+        # Without scaling gradient    
         alpha, weight, bg_weight = raw2alpha(
             sigma, dists * self.distance_scale
         )  # alpha is the opacity, weight is the accumulated weight. bg_weight is the accumulated weight for last sampling point.
-         """
         
-        # Gradient scaling on colors and densities.
-        scaled_rgb, scaled_sigma, _ = GradientScaler.apply(rgb, sigma, dists)
-        # Perform alpha compositing using scaled_sigma.
-        alpha, weight, bg_weight = raw2alpha(
-            scaled_sigma, dists * self.distance_scale
-        )
+        
+        # # Gradient scaling on colors and densities.
+        # scaled_rgb, scaled_sigma, _ = GradientScaler.apply(rgb, sigma, dists)
+        # # Perform alpha compositing using scaled_sigma.
+        # alpha, weight, bg_weight = raw2alpha(
+        #     scaled_sigma, dists * self.distance_scale
+        # )
         
 
         # Compute appearance feature and rgb if there are valid rays (whose weight are above a threshold).

@@ -3,12 +3,18 @@ systems:
   vis_every: 50000
 
 model:
+  model_name: "Hexplane_Slim"
   N_voxel_init: 262144
   time_grid_init: 31
   time_grid_final: 300
   upsampling_type: aligned
   upsample_list: [70000, 140000, 210000]
   update_emptymask_list: [50000, 100000, 150000, 220000]
+  
+  DensityMode: "plain"
+  density_dim: 1
+
+  fusion_two: "concat"
 
   density_n_comp: [24, 12, 12]
   app_n_comp: [48, 24, 24]
@@ -36,9 +42,11 @@ data:
 
 optim:
   n_iters: 650000
-  n_iters_style: 655600
+  n_iters_style: 656000
 
 render_test: True
 render_path: True
+render_train: False
+
 stylize: True
-expname: nv3d_flame_salmon_flower
+expname: nv3d_flame_salmon_1_geo_demo

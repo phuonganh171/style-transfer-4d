@@ -5,6 +5,8 @@ from PIL import Image
 import numpy as np
 import torch
 from torchvision.transforms import ToTensor
+import argparse
+import json
 
 zoe = None
 """ # Zoe Model
@@ -24,25 +26,23 @@ def copy_images(image_list, src_folder, dest_folder):
     for img in image_list:
         shutil.copy(os.path.join(src_folder, img), os.path.join(dest_folder, img))
 
-def extract_rgb_and_depth(image_folder, rgb_folder, depth_folder):
-    """Extracts RGB and Depth images by splitting them in half."""
-    if os.path.exists(rgb_folder):
-        shutil.rmtree(rgb_folder)
-    os.makedirs(rgb_folder)
-    
-    if os.path.exists(depth_folder):
-        shutil.rmtree(depth_folder)
-    os.makedirs(depth_folder)
-    
-    for img_name in os.listdir(image_folder):
-        img_path = os.path.join(image_folder, img_name)
-        if img_name.lower().endswith(('png', 'jpg', 'jpeg')):
-            img = Image.open(img_path)
+def extract_rgb_and_depth(image_folder, rgb_folder, depth_folder=None):
+    os.makedirs(rgb_folder, exist_ok=True)
+    if depth_folder:
+        os.makedirs(depth_folder, exist_ok=True)
+
+    for filename in os.listdir(image_folder):
+        if filename.lower().endswith((".jpg", ".png", ".jpeg")):
+            image_path = os.path.join(image_folder, filename)
+            img = Image.open(image_path).convert("RGB")
             width, height = img.size
-            rgb_img = img.crop((0, 0, width // 2, height))
-            depth_img = img.crop((width // 2, 0, width, height))
-            rgb_img.save(os.path.join(rgb_folder, img_name))
-            depth_img.save(os.path.join(depth_folder, img_name))
+
+            rgb = img.crop((0, 0, width // 2, height))
+            rgb.save(os.path.join(rgb_folder, filename))
+
+            if depth_folder:
+                depth = img.crop((width // 2, 0, width, height))
+                depth.save(os.path.join(depth_folder, filename))
 
 def estimate_depth_with_zoe(image_path, output_path):
     """Estimates the depth map of an image using ZoeDepth and saves it."""
@@ -114,19 +114,35 @@ def multi_and_rename_style_imgs(target_folder):
 
         
 def convert_and_rename_imgs(folder_path):
-    # Loop through files and convert PNG to JPG
-    for i in range(120):
-        old_name = os.path.join(folder_path, f"{i:03}.png")  # test000.png to test119.png
-        new_name = os.path.join(folder_path, f"{i:03}.jpg")  # 000.jpg to 119.jpg
+    # Collect all image files that match the pattern (e.g., test000.png)
+    image_files = sorted(
+        [f for f in os.listdir(folder_path) if f.lower().endswith((".png", ".jpg", ".jpeg"))]
+    )
 
-        # Convert PNG to JPG
-        if os.path.exists(old_name):
-            img = Image.open(old_name)
-            rgb_img = img.convert("RGB")  # Convert to RGB (JPEG does not support transparency)
-            rgb_img.save(new_name, "JPEG", quality=95)  # Save as JPG with good quality
-            os.remove(old_name)  # Remove old PNG file
-    
+    # Make sure we only take the first 120 images
+    image_files = image_files[:120]
+
+    for i, filename in enumerate(image_files):
+        input_path = os.path.join(folder_path, filename)
+        output_path = os.path.join(folder_path, f"{i:03d}.jpg")
+
+        with Image.open(input_path) as img:
+            rgb_img = img.convert("RGB")
+            rgb_img.save(output_path, "JPEG", quality=95)
+
+        # Optionally delete original file
+        if filename != f"{i:03d}.jpg":
+            os.remove(input_path)
+
     print("Conversion and renaming completed successfully!")
+    
+def duplicate_and_rename_style_image(style_image_path, output_folder, count=120):
+    os.makedirs(output_folder, exist_ok=True)
+    style_image = Image.open(style_image_path).convert("RGB")
+    
+    for i in range(count):
+        filename = f"{i:03d}.jpg"
+        style_image.save(os.path.join(output_folder, filename))    
     
 def run_sifid(style, render):
     # Define the command
@@ -142,93 +158,57 @@ def run_sifid(style, render):
     return last_line
           
 
-def main(image_folder, style_image_path, style_gray_depth_path, image_list, temp_folder):
+def main(image_folder, style_image_path, temp_folder, output_dir):
     rgb_folder = os.path.join(temp_folder, "rgb")
-    depth_folder = os.path.join(temp_folder, "depth")
-    gray_folder = os.path.join(temp_folder, "gray")
-    gray_style_folder = os.path.join(temp_folder, "gray_style")
-    gray_depth_folder = os.path.join(temp_folder, "gray_depth")
-   
+    rgb_style_folder = os.path.join(temp_folder, "rgb_style")
+
+    # Clean temp folders
     if os.path.exists(temp_folder):
         shutil.rmtree(temp_folder)
-    os.makedirs(temp_folder)
-    
-    # style img in rgb
-    rgb_style_folder = os.path.join(temp_folder, "rgb_style")
-    
-    #if os.path.exists(rgb_style_folder):
-    #    shutil.rmtree(rgb_style_folder)
-    #os.makedirs(rgb_style_folder)
-    
-    #shutil.copy(style_image_path, os.path.join(rgb_style_folder, os.path.basename(style_image_path)))
-    
-    # style depth map in gray scale
-    gray_depth_style_folder = os.path.join(temp_folder, "gray_depth_style")
-    
-    #if os.path.exists(gray_depth_style_folder):
-    #    shutil.rmtree(gray_depth_style_folder)
-    #os.makedirs(gray_depth_style_folder)
-    
-    #shutil.copy(style_gray_depth_path, os.path.join(gray_depth_style_folder, os.path.basename(style_gray_depth_path)))
-    
-    gray_style_folder = os.path.join(temp_folder, "gray_style")
-    
-    
-    try:
-        # Copy the entire folder to the new location
-        shutil.copytree("temp_images/rgb_style", rgb_style_folder)
-    except Exception as e:
-        print(f"Error: {e}")
-        
-    try:
-        # Copy the entire folder to the new location
-        shutil.copytree("temp_images/gray_depth_style", gray_depth_style_folder)  
-    except Exception as e:
-        print(f"Error: {e}")
-        
-    try:
-        # Copy the entire folder to the new location
-        shutil.copytree("temp_images/gray_style", gray_style_folder)  
-    except Exception as e:
-        print(f"Error: {e}")         
-        
-        
-        
-    
-    # Extract RGB and Depth images
-    extract_rgb_and_depth(image_folder, rgb_folder, depth_folder)
-    
-    
-    # Convert selected images and style image to grayscale
-    convert_to_grayscale(rgb_folder, gray_folder)
-    convert_to_grayscale(depth_folder, gray_depth_folder)
-    #convert_single_image_to_grayscale(style_image_path, gray_style_folder)
-    
-    # prepocessing style imgs folder
-    #multi_and_rename_style_imgs(gray_style_folder)
-    
-    # Prepocessing rendered imgs folder
-    convert_and_rename_imgs(depth_folder)
+    os.makedirs(rgb_folder)
+    os.makedirs(rgb_style_folder)
+
+    # Copy style image
+    if style_image_path:
+        duplicate_and_rename_style_image(style_image_path, rgb_style_folder)
+
+    # Extract RGB images from composite image
+    extract_rgb_and_depth(image_folder, rgb_folder, None)  # Only extract RGB
+
+    # Convert and rename images
     convert_and_rename_imgs(rgb_folder)
-    convert_and_rename_imgs(gray_folder)
-    convert_and_rename_imgs(gray_depth_folder)
-    
-    
-    # Compute SIFID score
-    rgb_score = run_sifid(rgb_style_folder, rgb_folder)
-    gray_score = run_sifid(gray_style_folder, gray_folder)
-    gray_depth_score = run_sifid(gray_depth_style_folder, depth_folder)
-    
-    print(print("SIFID Score rgb:", rgb_score))
-    print(print("SIFID Score gray:", gray_score))
-    print(print("SIFID Score gray depth:", gray_depth_score))
-    
-    
+
+    # Compute SIFID
+    sifid_score = run_sifid(rgb_style_folder, rgb_folder)
+
+    # Save results
+    os.makedirs(output_dir, exist_ok=True)
+    result = {
+        "style_image": style_image_path,
+        "img_folder": image_folder,
+        "sifid_rgb": sifid_score
+    }
+
+    img_folder_parent = os.path.basename(os.path.dirname(args.img_folder))  # jumpingjacks_refnpr_pearl
+    img_folder_leaf = os.path.basename(os.path.dirname(os.path.dirname(args.img_folder)))  # imgs_path_all
+   
+
+    # Construct result filename
+    result_filename = f"{img_folder_parent}_{img_folder_leaf}.json"
+    result_path = os.path.join(args.output_dir, result_filename)
+
+    with open(result_path, "w") as f:
+        json.dump(result, f, indent=2)
+
+    print(f"SIFID score saved to {result_path}")
+
+
 if __name__ == "__main__":
-    temp_folder = "temp_test"
-    image_folder = "/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/dnerf/demo/dnerf_style_trex_pearl_color/imgs_specific_time/rgbd"
-    #style_image_path = "data/style/styleD/wall.jpg"  # Define the path to the style image
-    #style_gray_depth_path = "/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/neural3D_NDC/flame_steak/flame_steak_scream/nv3d_flame_salmon_style_pearl_zoe_first_depth_transfer/style_depth.png"
-    
-    image_list = None
-    main(image_folder, None, None, image_list, temp_folder)
+    parser = argparse.ArgumentParser(description="Compute SIFID score between a style image and a folder of images.")
+    parser.add_argument("--img_folder", type=str, required=True, help="Path to image folder containing composite RGBD images")
+    parser.add_argument("--style_image", type=str, required=True, help="Path to the style image")
+    parser.add_argument("--temp_folder", type=str, default="temp_sifid", help="Temporary folder to use for intermediate results")
+    parser.add_argument("--output_dir", type=str, required=True, help="Where to save the output JSON results")
+
+    args = parser.parse_args()
+    main(args.img_folder, args.style_image, args.temp_folder, args.output_dir)

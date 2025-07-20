@@ -19,7 +19,7 @@ from hexplane.dataloader import get_test_dataset, get_train_dataset
 
 def prepocess_style(style_img, H, W):
     style_h, style_w = style_img.shape[:2]
-    ic(style_h, style_w)
+    #ic(style_h, style_w)
     content_long_side = max([H, W])
     if style_h > style_w:
         style_img = cv2.resize(
@@ -76,10 +76,8 @@ if cfg.style.style_multiview:
 
 # style image
 from glob import glob
-style_img = imageio.imread('./data/style/styleD/leaf.jpg').astype(np.float32) / 255.0
+style_img = imageio.imread(cfg.style.style_img[0]).astype(np.float32) / 255.0
 depth_style_img = imageio.imread('./data/style/styleD/pearl_depth.png').astype(np.float32)
-
-cfg.style.style_img = ['./data/style/styleD/leaf.jpg']
 
 cfg.style.style_name = style_dict["style_name"]
 #cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
@@ -151,13 +149,13 @@ HexPlane.add_fix_density_attr()
 HexPlane.turn_off_viewdep()
 
 # freeze density function
-#HexPlane.freeze_density()
-HexPlane.unfreeze_density()
+HexPlane.freeze_density()
+#HexPlane.unfreeze_density()
 
 W, H = train_dataset.img_wh
 style_img = prepocess_style(style_img,H,W)
+
 style_h, style_w = style_img.shape[:2]
-content_long_side = max([W, H])
 
 
 """ if cfg.style.fast:
@@ -207,7 +205,7 @@ trainer = StyleTrainer(
     #style_imgs_o,
     #tmpl_ids,
     style_img,
-    depth_style_img
+    cfg.style.style_img[0]
 )
 
 if cfg.style.dataset_type == "neural3D_NDC":

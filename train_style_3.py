@@ -18,8 +18,9 @@ from config.config import Config
 from hexplane.dataloader import get_test_dataset, get_train_dataset
 
 def prepocess_style(style_img, H, W):
+    downscale = 4
     style_h, style_w = style_img.shape[:2]
-    ic(style_h, style_w)
+    #ic(style_h, style_w)
     content_long_side = max([H, W])
     if style_h > style_w:
         style_img = cv2.resize(
@@ -36,12 +37,20 @@ def prepocess_style(style_img, H, W):
 
     ic(H, W, style_h, style_w, style_img.shape[0], style_img.shape[1])
 
-    style_img = cv2.resize(
-        style_img,
-        (style_img.shape[1] // 2, style_img.shape[0] // 2),
-        interpolation=cv2.INTER_AREA,
-    )  # this is to replace the downsampling in optimization loop
-    return style_img
+    # Downscale by factor (smaller details)
+    new_h = style_img.shape[0] // downscale
+    new_w = style_img.shape[1] // downscale
+    style_img = cv2.resize(style_img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+    # Horizontal tiling
+    num_tiles = int(np.ceil(W / new_w))
+    style_img_tiled = np.tile(style_img, (1, num_tiles, 1))  # tile horizontally
+
+    # Crop to exactly match content width
+    style_img_tiled = style_img_tiled[:, :W]
+
+    return style_img_tiled
+
 
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -76,10 +85,8 @@ if cfg.style.style_multiview:
 
 # style image
 from glob import glob
-style_img = imageio.imread('./data/style/styleD/pearl.jpg').astype(np.float32) / 255.0
+style_img = imageio.imread(cfg.style.style_img[0]).astype(np.float32) / 255.0
 depth_style_img = imageio.imread('./data/style/styleD/pearl_depth.png').astype(np.float32)
-
-cfg.style.style_img = ['./data/style/styleD/skull.jpg']
 
 cfg.style.style_name = style_dict["style_name"]
 #cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
@@ -156,8 +163,8 @@ HexPlane.unfreeze_density()
 
 W, H = train_dataset.img_wh
 style_img = prepocess_style(style_img,H,W)
+
 style_h, style_w = style_img.shape[:2]
-content_long_side = max([W, H])
 
 
 """ if cfg.style.fast:
@@ -207,7 +214,7 @@ trainer = StyleTrainer(
     #style_imgs_o,
     #tmpl_ids,
     style_img,
-    depth_style_img
+    cfg.style.style_img[0]
 )
 
 if cfg.style.dataset_type == "neural3D_NDC":

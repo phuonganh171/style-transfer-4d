@@ -2,7 +2,7 @@
     "dataset_type": "neural3D_NDC",
     "scene_name": "ref_npr",
     "style_img": [
-        "./data/style/ref_npr/cook_spinach_star.jpg"
+        "./data/style/ref_npr/coffee_martini_2.jpg"
     ],
     "tmpl_idx_train": null,
     "tmpl_idx_test": [

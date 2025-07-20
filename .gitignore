@@ -131,7 +131,6 @@ dmypy.json
 .vscode/
 
 #data
-data/
 log/
 logs/
 stylize/
@@ -147,4 +146,20 @@ mast3r/
 dust3r/
 met3r/
 alfred_notes/
-
+data/
+imgs/
+docs/
+lpips_score_path/
+lpips_score_test/
+sifid_score_path/
+sifid_score_test/
+sifid_score_/
+baselines/
+edge_detection_score_path/
+edge_detection_score_test/
+edge_detection_score_time/
+vids/
+hf_upload_data/
+edge_detection_score_spec_time/
+lpip_score_time/
+tenporal_lpips_spec_time_dnerf/

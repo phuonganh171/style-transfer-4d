@@ -5,9 +5,12 @@ import numpy as np
 import torch
 from pytorch_msssim import ms_ssim as MS_SSIM
 from tqdm.auto import tqdm
+import re
 
 from hexplane.render.util.metric import rgb_lpips, rgb_ssim
 from hexplane.render.util.util import visualize_depth_numpy
+from torchmetrics.functional.image import image_gradients
+import torch.nn.functional as F
 
 
 ''' def OctreeRender_trilinear_fast(
@@ -90,7 +93,9 @@ def OctreeRender_trilinear_fast(
     for chunk_idx in range(N_rays_all // chunk + int(N_rays_all % chunk > 0)):
         rays_chunk = rays[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
         time_chunk = time[chunk_idx * chunk : (chunk_idx + 1) * chunk].to(device)
-
+        # if chunk_idx == 0:
+        #     print(f"\n[DEBUG] RENDER rays_chunk shape: {rays_chunk.shape}, min: {rays_chunk.min().item():.6f}, max: {rays_chunk.max().item():.6f}")
+        
         rgb_map, depth_map, alpha_map, z_val_map, acc_map, _, _ = model(
             rays_chunk,
             time_chunk,
@@ -111,6 +116,30 @@ def OctreeRender_trilinear_fast(
         torch.cat(z_vals),
         torch.cat(acc),
     )
+    
+
+def compute_gradient_cosine_similarity(rgb_pred, depth_map):
+    if rgb_pred.dim() == 3:
+        rgb_pred = rgb_pred.permute(2, 0, 1).unsqueeze(0)  # [1, 3, H, W]
+    if depth_map.dim() == 2:
+        depth_map = depth_map.unsqueeze(0).unsqueeze(0)    # [1, 1, H, W]
+
+    rgb_gx, rgb_gy = image_gradients(rgb_pred)
+    depth_gx, depth_gy = image_gradients(depth_map)
+
+    # Average RGB channels
+    rgb_grad = torch.stack([
+        rgb_gx.mean(1, keepdim=True),
+        rgb_gy.mean(1, keepdim=True)
+    ], dim=-1)  # [1, 1, H, W, 2]
+
+    depth_grad = torch.stack([depth_gx, depth_gy], dim=-1)  # [1, 1, H, W, 2]
+
+    rgb_grad_norm = F.normalize(rgb_grad, dim=-1, eps=1e-6)
+    depth_grad_norm = F.normalize(depth_grad, dim=-1, eps=1e-6)
+
+    cosine_sim = (rgb_grad_norm * depth_grad_norm).sum(dim=-1)  # [1, 1, H, W]
+    return cosine_sim.mean().item()
 
 
 @torch.no_grad()
@@ -133,6 +162,7 @@ def evaluation(
     """
     PSNRs, rgb_maps, depth_maps, gt_depth_maps = [], [], [], []
     msssims, ssims, l_alex, l_vgg = [], [], [], []
+    gradient_similarities = []
     os.makedirs(savePath, exist_ok=True)
     os.makedirs(savePath + "/rgbd", exist_ok=True)
     if cfg.style.dataset_type == "dnerf":
@@ -142,10 +172,28 @@ def evaluation(
         tqdm._instances.clear()
     except Exception:
         pass
+    
+    
+    
+    # Compute start index
+    start_idx = 0
+    existing_indices = []
+    pattern = re.compile(r"(\d+)\.png")
+    for fname in os.listdir(savePath):
+        match = pattern.fullmatch(fname)
+    if match:
+        existing_indices.append(int(match.group(1)))
+
+    if existing_indices:
+        start_idx = max(existing_indices) + 1
+    else:
+        start_idx = 0
+
+
 
     near_far = test_dataset.near_far
     img_eval_interval = 1 if N_vis < 0 else max(len(test_dataset) // N_vis, 1)
-    idxs = list(range(0, len(test_dataset), img_eval_interval))
+    idxs = list(range(start_idx, len(test_dataset), img_eval_interval))
 
     for idx in tqdm(idxs):
         data = test_dataset[idx]
@@ -180,6 +228,10 @@ def evaluation(
 
         # if color_tf is not None:
         #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+        
+        cos_sim = compute_gradient_cosine_similarity(rgb_map, depth_map)
+        gradient_similarities.append(cos_sim)
+        
 
         if cfg.style.dataset_type == "dnerf":
             mask = (acc_map.numpy() * 255).astype("uint8")
@@ -218,14 +270,14 @@ def evaluation(
         depth_maps.append(depth_map)
         if savePath is not None:
             imageio.imwrite(f"{savePath}/{prefix}{idx:03d}.png", rgb_map)
-            imageio.imwrite(f"{savePath}/{prefix}{idx:03d}_gt.png", gt_rgb_map)
+            #imageio.imwrite(f"{savePath}/{prefix}{idx:03d}_gt.png", gt_rgb_map)
             rgb_map = np.concatenate((rgb_map, depth_map), axis=1)
             imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}.png", rgb_map)
             if cfg.style.dataset_type == "dnerf":
                 imageio.imwrite(f"{savePath}/mask/{idx:03d}.png", mask)
             if depth is not None:
                 rgb_map = np.concatenate((gt_rgb_map, gt_depth), axis=1)
-                imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}_gt.png", rgb_map)
+                #imageio.imwrite(f"{savePath}/rgbd/{prefix}{idx:03d}_gt.png", rgb_map)
 
     imageio.mimwrite(
         f"{savePath}/{prefix}video.mp4",
@@ -249,6 +301,12 @@ def evaluation(
             fps=30,
             quality=8,
         )
+        
+    if gradient_similarities:
+        avg_cos_sim = sum(gradient_similarities) / len(gradient_similarities)
+    with open(f"{savePath}/{prefix}gradient_cosine_similarity.txt", "w") as f:
+        f.write(f"Average RGB-Depth Gradient Cosine Similarity: {avg_cos_sim:.6f}\n")
+            
 
     if PSNRs:
         psnr = np.mean(np.asarray(PSNRs))
@@ -274,8 +332,9 @@ def evaluation(
                 print(f"PSNR: {psnr} \n")
                 for i in range(len(PSNRs)):
                     f.write(f"Index {i}, PSNR: {PSNRs[i]}\n")
+                                  
 
-    return PSNRs
+    return PSNRs    
 
 
 @torch.no_grad()
@@ -297,6 +356,7 @@ def evaluation_path(
     Evaluate the model on the valiation rays.
     """
     rgb_maps, depth_maps = [], []
+    gradient_similarities = []
     os.makedirs(savePath, exist_ok=True)
     os.makedirs(savePath + "/rgbd", exist_ok=True)
     if cfg.style.dataset_type == "dnerf":
@@ -340,6 +400,10 @@ def evaluation_path(
 
         # if color_tf is not None:
         #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+        
+        cos_sim = compute_gradient_cosine_similarity(rgb_map, depth_map)
+        gradient_similarities.append(cos_sim)
+        
 
         if cfg.style.dataset_type == "dnerf":
             mask = (acc_map.numpy() * 255).astype("uint8")
@@ -363,6 +427,11 @@ def evaluation_path(
     imageio.mimwrite(
         f"{savePath}/{prefix}depthvideo.mp4", np.stack(depth_maps), fps=30, quality=8
     )
+    
+    if gradient_similarities:
+        avg_cos_sim = sum(gradient_similarities) / len(gradient_similarities)
+    with open(f"{savePath}/{prefix}gradient_cosine_similarity.txt", "w") as f:
+        f.write(f"Average RGB-Depth Gradient Cosine Similarity: {avg_cos_sim:.6f}\n")
 
     return 0
 
@@ -386,6 +455,7 @@ def evaluation_specific_pose(
     Evaluate the model on the valiation rays.
     """
     rgb_maps, depth_maps = [], []
+    gradient_similarities = []
     os.makedirs(savePath, exist_ok=True)
     os.makedirs(savePath + "/rgbd", exist_ok=True)
     if cfg.style.dataset_type == "dnerf":
@@ -433,6 +503,10 @@ def evaluation_specific_pose(
 
         # if color_tf is not None:
         #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+        
+        cos_sim = compute_gradient_cosine_similarity(rgb_map, depth_map)
+        gradient_similarities.append(cos_sim)
+        
 
         if cfg.style.dataset_type == "dnerf":
             mask = (acc_map.numpy() * 255).astype("uint8")
@@ -461,6 +535,12 @@ def evaluation_specific_pose(
     imageio.mimwrite(
         f"{savePath}/{prefix}depthvideo.mp4", np.stack(depth_maps), fps=30, quality=8
     )
+    
+    if gradient_similarities:
+        avg_cos_sim = sum(gradient_similarities) / len(gradient_similarities)
+    with open(f"{savePath}/{prefix}gradient_cosine_similarity.txt", "w") as f:
+        f.write(f"Average RGB-Depth Gradient Cosine Similarity: {avg_cos_sim:.6f}\n")
+    
 
     return 0
 
@@ -484,6 +564,7 @@ def evaluation_specific_time(
     Evaluate the model on the valiation rays.
     """
     rgb_maps, depth_maps = [], []
+    gradient_similarities = []
     os.makedirs(savePath, exist_ok=True)
     os.makedirs(savePath + "/rgbd", exist_ok=True)
     if cfg.style.dataset_type == "dnerf":
@@ -530,6 +611,10 @@ def evaluation_specific_time(
 
         # if color_tf is not None:
         #     rgb_map = rgb_map * acc_map.unsqueeze(-1)
+        
+        cos_sim = compute_gradient_cosine_similarity(rgb_map, depth_map)
+        gradient_similarities.append(cos_sim)
+        
 
         if cfg.style.dataset_type == "dnerf":
             mask = (acc_map.numpy() * 255).astype("uint8")
@@ -553,5 +638,10 @@ def evaluation_specific_time(
     imageio.mimwrite(
         f"{savePath}/{prefix}depthvideo.mp4", np.stack(depth_maps), fps=30, quality=8
     )
+    
+    if gradient_similarities:
+        avg_cos_sim = sum(gradient_similarities) / len(gradient_similarities)
+    with open(f"{savePath}/{prefix}gradient_cosine_similarity.txt", "w") as f:
+        f.write(f"Average RGB-Depth Gradient Cosine Similarity: {avg_cos_sim:.6f}\n")
 
     return 0

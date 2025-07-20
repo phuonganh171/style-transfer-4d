@@ -14,7 +14,7 @@ class System_Config:
 
 @dataclass
 class Model_Config:
-    model_name: str = "HexPlane_Slim"  # choose from "HexPlane", "HexPlane_Slim", "HexPlane_Slim_Deform"
+    model_name: str = "HexPlane_Slim"  # choose from "HexPlane", "HexPlane_Slim", "HexPlane_Slim_Deform", "HexPlane_GS"
     N_voxel_init: int = 64 * 64 * 64  # initial voxel number
     N_voxel_final: int = 200 * 200 * 200  # final voxel number
     step_ratio: float = 0.5
@@ -32,7 +32,7 @@ class Model_Config:
     app_n_comp: List[int] = field(default_factory=lambda: [48, 48, 48])
     density_dim: int = 1
     app_dim: int = 27
-    DensityMode: str = "plain"  # choose from "plain", "general_MLP"
+    DensityMode: str = "plain"  # choose from "plain" (dim=1 - slim default), "general_MLP"
     AppMode: str = "general_MLP"
     init_scale: float = 0.1
     init_shift: float = 0.0
@@ -40,6 +40,7 @@ class Model_Config:
     # Fusion Methods
     fusion_one: str = "multiply"
     fusion_two: str = "concat"
+    #fusion_two: str = "sum"
 
     # Density Feature Settings
     fea2denseAct: str = "softplus"
