@@ -1,0 +1,102 @@
+systems:
+  basedir: "./logs"
+  add_timestamp: True
+  vis_every: 1000
+  progress_refresh_rate: 10
+  ckpt: null
+  seed: 20220401
+
+model:
+  model_name: "HexPlane_Slim"  # Back to Slim for stability
+  N_voxel_init: 4096     # 16^3 - very small for testing
+  N_voxel_final: 32768   # 32^3 - small final size
+  time_grid_init: 4      # Very few time steps for testing
+  time_grid_final: 16    # Basic time resolution
+  upsampling_type: "unaligned"
+  upsample_list: [1000, 2000]  # Minimal upsampling
+  update_emptymask_list: [1500, 3000]  # Minimal updates
+  
+  # Optimized plane configurations for Nerfies - full HexPlane
+  density_n_comp: [24, 24, 24]  # More density components for better scene reconstruction
+  app_n_comp: [48, 48, 48]      # More appearance components for better color reconstruction
+  density_dim: 1   # Required for plain density mode
+  app_dim: 27
+  DensityMode: "plain"  # Required for HexPlane_Slim
+  AppMode: "general_MLP"
+  
+  # Fusion methods
+  fusion_one: "multiply"
+  fusion_two: "concat"
+  
+  # Initialization
+  init_scale: 0.1
+  init_shift: 0.0
+  
+  # Feature settings
+  fea2denseAct: "softplus"
+  density_shift: -1.0    # Very conservative density shift for better learning
+  distance_scale: 25.0
+  step_ratio: 1.0        # Lower step ratio for better sampling
+  normalize_type: "normal"
+  
+  # Regularization weights - reduced for Nerfies
+  TV_weight_density: 0.0001  # Lower TV regularization for Nerfies
+  TV_weight_app: 0.0001      # Lower TV regularization for Nerfies
+  L1_weight_density: 0.0
+  L1_weight_app: 0.0
+
+  # Additional required parameters
+  density_t_pe: -1
+  density_pos_pe: -1
+  density_view_pe: -1
+  density_fea_pe: 2
+  density_featureC: 128
+  density_n_layers: 3
+  app_t_pe: -1
+  app_pos_pe: -1
+  app_view_pe: 2
+  app_fea_pe: 2
+  app_featureC: 128
+  app_n_layers: 3
+  emptyMask_thes: 0.001
+  rayMarch_weight_thres: 0.0001
+  TV_t_s_ratio: 2.0
+  random_background: false
+  depth_loss: false  # Disable depth loss for Nerfies (no GT depth available)
+  depth_loss_weight: 0.0
+
+data:
+  datadir: "./data/hypernerf/broom"
+  dataset_name: "nerfies"
+  scene_bbox_min: [-1.0, -1.0, -1.0]  # Full bbox for better scene coverage
+  scene_bbox_max: [1.0, 1.0, 1.0]     # Nerfies scenes fit within this range
+  downsample: 2.0                     # Higher downsampling for stability
+  time_scale: 1.0
+
+  # Nerfies-specific settings
+  nerfies_image_scale: 2  # Use 2x scale (or 4x, 8x, 16x)
+
+  # Data sampling
+  datasampler_type: "rays"
+  N_vis: 5
+  N_random_pose: 1000
+  cal_fine_bbox: False
+
+optim:
+  n_iters: 10000          # Moderate iterations for testing
+  batch_size: 512         # Much smaller batch size for stability
+  lr_decay_type: "exp"
+  lr_decay_step: 10000    # Match n_iters
+  lr_decay_target_ratio: 0.1
+  beta1: 0.9
+  beta2: 0.999
+
+# Rendering settings
+render_test: True
+render_path: True
+render_train: False
+
+# Enhanced training for better quality - optimized for broom dataset
+# Key improvements: MLP density, depth loss, larger model, more iterations
+stylize: False
+expname: "nerfies_broom_hexplane_4"

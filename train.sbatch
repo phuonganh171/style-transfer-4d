@@ -19,11 +19,8 @@ export HYDRA_FULL_ERROR=1
 pwd; hostname; date
 nvidia-smi
 
-#python main.py config=config/dnerf_general.yaml
-#python main.py config=config/nv3d.yaml
+python main.py config=config/nerfies_basic.yaml
 
-#python train_style_4.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/nv3d_ckpt/nv3d/cook_spinach/nv3d.th" style.ref_data_dir="ref_3" config="config/nv3d_style_2.yaml" data.datadir="./data/cook_spinach" expname="nv3d_cook_spinach_wall_normalize_reduce_style_time_0_test"
-python main.py config="config/nv3d_style.yaml" style.ref_data_dir="ref_2" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/neural3D_NDC/geo/exp/nv3d_cook_spinach_wall_normalize_reduce_style_time_0_test/ckpt_style.pt" render_only=True render_specific_time=True  
 
 
 

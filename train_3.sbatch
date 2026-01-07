@@ -17,5 +17,11 @@ export HYDRA_FULL_ERROR=1
 pwd; hostname; date
 nvidia-smi
 
-python train_style_5.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/hexplane_og/log/nv3d_cook_spinach_og-20250711-121357/nv3d_cook_spinach_og.th" style.ref_data_dir="ref_3" config="config/nv3d_style_2.yaml" data.datadir="./data/cook_spinach" expname="nv3d_cook_spinach_wall_normalize_reduce_style_freeze_planes_unfreeze_mlp_test"
-python main.py config="config/nv3d_style.yaml" style.ref_data_dir="ref_2" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/neural3D_NDC/geo/exp/nv3d_cook_spinach_wall_normalize_reduce_style_freeze_planes_unfreeze_mlp_test/ckpt_style.pt" render_only=True render_specific_time=True  
+python train_style.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/dnerf_ckpt/dnerf/trex/dnerf.th" style.ref_data_dir="ref_config/ref" config="config/dnerf_style.yaml" data.datadir="./data/dnerf_data/trex" expname="dnerf_trex_3dv_wall_10_depth_loss_iter_26500_3"
+python main.py config="config/dnerf_style.yaml" style.ref_data_dir="ref_config/ref" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/dnerf/3dv/exp/dnerf_trex_3dv_wall_10_depth_loss_iter_26500_3/ckpt_style.pt" render_only=True render_specific_time=True  
+
+python train_style.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/dnerf_ckpt/dnerf/trex/dnerf.th" style.ref_data_dir="ref_config/ref_2" config="config/dnerf_style.yaml" data.datadir="./data/dnerf_data/trex" expname="dnerf_trex_3dv_skull_10_depth_loss_iter_26500_3"
+python main.py config="config/dnerf_style.yaml" style.ref_data_dir="ref_config/ref_2" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/dnerf/3dv/exp/dnerf_trex_3dv_skull_10_depth_loss_iter_26500_3/ckpt_style.pt" render_only=True render_specific_time=True  
+
+python train_style.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/dnerf_ckpt/dnerf/trex/dnerf.th" style.ref_data_dir="ref_config/ref_3" config="config/dnerf_style.yaml" data.datadir="./data/dnerf_data/trex" expname="dnerf_trex_3dv_pearl_10_depth_loss_iter_26500_3"
+python main.py config="config/dnerf_style.yaml" style.ref_data_dir="ref_config/ref_3" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/dnerf/3dv/exp/dnerf_trex_3dv_pearl_10_depth_loss_iter_26500_3/ckpt_style.pt" render_only=True render_specific_time=True  

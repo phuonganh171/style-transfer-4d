@@ -439,6 +439,89 @@ class HexPlane_Base(torch.nn.Module):
                 all_times[mask_filtered],
                 None,
             )
+            
+    def filtering_rays_nerfies(
+        self,
+        all_rays: torch.Tensor, 
+        all_rgbs: torch.Tensor,
+        all_times: torch.Tensor,
+        all_depths: Optional[torch.Tensor] = None,
+        N_samples: int = 256,
+        chunk: int = 10240 * 5,
+        bbox_only: bool = False,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
+        
+        print("Nerfies")
+        print("========> filtering rays ...")
+        tt = time.time()
+        
+        # The number of rays should be derived from the tensor we are reshaping.
+        # This makes the function internally consistent.
+        if all_rays.shape[0] % N_samples != 0:
+            raise ValueError(f"Total number of points {all_rays.shape[0]} is not divisible by N_samples {N_samples}")
+        
+        N_rays = all_rays.shape[0] // N_samples
+        
+        # This check will now fail, highlighting the real problem:
+        if N_rays != all_times.shape[0]:
+            raise ValueError(
+                f"Data mismatch! 'all_rays' has data for {N_rays} rays, "
+                f"but 'all_times' only has data for {all_times.shape[0]} rays."
+            )
+
+        # To filter, we need to reshape rays to access them individually
+        # This line will now work because N_rays is calculated correctly for this tensor.
+        rays_for_filtering = all_rays.view(N_rays, N_samples, 6)
+        
+        mask_filtered = []
+        idx_chunks = torch.split(torch.arange(N_rays), chunk)
+
+        for idx_chunk in idx_chunks:
+            rays_chunk = rays_for_filtering[idx_chunk].to(self.device)
+            rays_o, rays_d = rays_chunk[..., 0, :3], rays_chunk[..., 0, 3:6]
+
+            if bbox_only:
+                vec = torch.where(rays_d == 0, torch.full_like(rays_d, 1e-6), rays_d)
+                rate_a = (self.aabb[1] - rays_o) / vec
+                rate_b = (self.aabb[0] - rays_o) / vec
+                t_min = torch.minimum(rate_a, rate_b).amax(-1)
+                t_max = torch.maximum(rate_a, rate_b).amin(-1)
+                mask_inbbox = t_max > t_min
+            else:
+                xyz_sampled, _, _ = self.sample_ray(
+                    rays_o, rays_d, N_samples=N_samples, is_train=False
+                )
+                xyz_sampled = self.normalize_coord(xyz_sampled)
+                mask_inbbox = (self.emptyMask.sample_empty(xyz_sampled) > 0).any(-1)
+
+            if mask_inbbox.dim() == 0:
+                mask_inbbox = mask_inbbox.unsqueeze(0)
+            mask_filtered.append(mask_inbbox.cpu())
+
+        # This creates the per-ray mask, shape: (N_rays,) e.g., [1980]
+        ray_mask = torch.cat(mask_filtered)
+
+        # Expand the per-ray mask to a per-point mask
+        # This repeats each boolean N_samples times.
+        # Shape goes from (N_rays,) to (N_rays * N_samples,), e.g., [101368320]
+        point_mask = ray_mask.repeat_interleave(N_samples, dim=0)
+
+        print(
+            f"Ray filtering done! takes {time.time()-tt} s. ray mask ratio: {torch.sum(ray_mask) / N_rays}"
+        )
+
+        # Now, use the correct mask for each tensor.
+        # The per-point mask for per-point tensors...
+        filtered_rays = all_rays[point_mask]
+        filtered_rgbs = all_rgbs[point_mask]
+        filtered_depths = all_depths[point_mask] if all_depths is not None else None
+        
+        # ...and the per-ray mask for per-ray tensors.
+        filtered_times = all_times[ray_mask]
+        
+        return filtered_rays, filtered_rgbs, filtered_times, filtered_depths
+
+        
 
     def forward(
         self,

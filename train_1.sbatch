@@ -18,7 +18,13 @@ pwd; hostname; date
 nvidia-smi
 
 #srun --pty --nodelist=node17 bash
+#srun --partition=NORMAL --pty bash -i
 
-python train_style_5.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/nv3d_ckpt/nv3d/cook_spinach/nv3d.th" style.ref_data_dir="ref_3" config="config/nv3d_style_2.yaml" data.datadir="./data/cook_spinach" expname="nv3d_cook_spinach_wall_normalize_reduce_style_all_temporal_loss_100_test"
-python main.py config="config/nv3d_style.yaml" style.ref_data_dir="ref_2" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/neural3D_NDC/geo/exp/nv3d_cook_spinach_wall_normalize_reduce_style_all_temporal_loss_100_test/ckpt_style.pt" render_only=True render_specific_time=True  
+#python train_style.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/nv3d_ckpt/nv3d/cook_spinach/nv3d.th" style.ref_data_dir="ref_config/ref" config="config/nv3d_style.yaml" data.datadir="./data/cook_spinach" expname="nv3d_3dv_only_color_cook_spinach_wall"
+python main.py config="config/nv3d_style.yaml" style.ref_data_dir="ref_config/ref" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/neural3D_NDC/3dv/exp/nv3d_3dv_only_color_cook_spinach_wall/ckpt_style.pt" render_only=True render_specific_time=True  
 
+# python train_style.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/dnerf_ckpt/dnerf/lego/dnerf.th" style.ref_data_dir="ref_config/ref_2" config="config/dnerf_style.yaml" data.datadir="./data/dnerf_data/lego" expname="dnerf_lego_3dv_skull_10_depth_loss_iter_26500_3"
+# python main.py config="config/dnerf_style.yaml" style.ref_data_dir="ref_config/ref_2" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/dnerf/3dv/exp/dnerf_lego_3dv_skull_10_depth_loss_iter_26500_3/ckpt_style.pt" render_only=True render_specific_time=True  
+
+# python train_style.py systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/dnerf_ckpt/dnerf/lego/dnerf.th" style.ref_data_dir="ref_config/ref_3" config="config/dnerf_style.yaml" data.datadir="./data/dnerf_data/lego" expname="dnerf_lego_3dv_pearl_10_depth_loss_iter_26500_3"
+# python main.py config="config/dnerf_style.yaml" style.ref_data_dir="ref_config/ref_3" systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/stylize/dnerf/3dv/exp/dnerf_lego_3dv_pearl_10_depth_loss_iter_26500_3/ckpt_style.pt" render_only=True render_specific_time=True  

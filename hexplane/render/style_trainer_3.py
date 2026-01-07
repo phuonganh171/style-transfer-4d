@@ -391,6 +391,15 @@ class StyleTrainer:
                 elif self.cfg.style.dataset_type == "dnerf":
                     cur_time_idx_list = list(range(0, len(train_dataset)))
 
+                # DEBUG: Check if time line planes are frozen (only print once)
+                if iteration == global_steps:
+                    print(f"\n=== CHECKING TIME LINE PLANES STATUS ===")
+                    for i in range(3):
+                        density_time_plane = model.density_line_time[i]
+                        app_time_plane = model.app_line_time[i]
+                        print(f"Plane {i}: density_time requires_grad={density_time_plane.requires_grad}, app_time requires_grad={app_time_plane.requires_grad}")
+                    print("=" * 50)
+
                 num_views = len(cur_time_idx_list)
                 img_id = cur_time_idx_list[np.random.randint(low=0, high=num_views)]
                 data = train_dataset[img_id]
@@ -500,6 +509,133 @@ class StyleTrainer:
                     standardized_map = (depth_map - mean) / std
                     return standardized_map 
 
+
+
+                def temporal_consistency_loss(model, model_base,times_train, plane_name='density_line_time', device='cuda'):
+                    loss = torch.tensor(0.0, device=device)
+                    
+                    # DEBUG: Check if time line planes are trainable
+                    print(f"\n=== TEMPORAL LOSS DEBUG ===")
+                    print(f"Plane name: {plane_name}")
+                    
+                    for i in range(3):
+                        plane = getattr(model, plane_name)[i]
+                        print(f"Plane {i} requires_grad: {plane.requires_grad}")
+                        print(f"Plane {i} grad_fn: {plane.grad_fn}")
+                        
+                        # Check if any gradients exist before temporal loss
+                        if plane.grad is not None:
+                            print(f"Plane {i} has existing gradients: {plane.grad.abs().mean().item():.6f}")
+                        else:
+                            print(f"Plane {i} has no existing gradients")
+
+                    print(f"time_trains shape: {times_train.shape}")
+                    print(f"time_trains: {times_train}")
+                    print(f"times_train min: {times_train.min()}, max: {times_train.max()}")
+
+                    # # Map times_train (assumed in [-1, 1]) to indices [0, time_size-1]
+                    # times_train_indices = ((times_train.squeeze() + 1) * 0.5 * (time_size - 1)).round().long().unique()
+                    # times_train_indices = times_train_indices[times_train_indices > 0]
+                            
+                    for i in range(3):
+                        # Get the full spatial and time sizes
+                        spatial_size = getattr(model, plane_name)[i].shape[2]
+                        time_size = getattr(model, plane_name)[i].shape[3]
+                        print(f"Plane {i}: spatial_size={spatial_size}, time_size={time_size}")
+
+                        # Get the full feature planes: shape (1, n_comp, spatial, time)
+                        feat_stylized = getattr(model, plane_name)[i][0]      # (n_comp, spatial, time)
+                        feat_base = getattr(model_base, plane_name)[i][0]     # (n_comp, spatial, time)
+                    
+                        # Compute differences for all t (except last)
+                        d1 = feat_base[:, :, 1:] - feat_base[:, :, :-1]       # (n_comp, spatial, time-1)
+                        d2 = feat_stylized[:, :, 1:] - feat_stylized[:, :, :-1]
+                        loss += torch.mean((d1 - d2) ** 2)
+
+                    print(f"Temporal loss value: {(loss / 3).item():.10f}")    
+                    
+                    return loss / 3
+
+
+                def spatial_consistency_loss(model, model_base, plane_name='density_plane', device='cuda'):
+                    """
+                    Spatial consistency loss for spatial planes (xy, yz, zx).
+                    Computes consistency between adjacent spatial positions.
+                    """
+                    loss = torch.tensor(0.0, device=device)
+                    
+                    print(f"\n=== SPATIAL LOSS DEBUG ===")
+                    print(f"Plane name: {plane_name}")
+                    
+                    for i in range(3):
+                        plane = getattr(model, plane_name)[i]
+                        print(f"Plane {i} requires_grad: {plane.requires_grad}")
+                        print(f"Plane {i} grad_fn: {plane.grad_fn}")
+                        
+                        # Check if any gradients exist before spatial loss
+                        if plane.grad is not None:
+                            print(f"Plane {i} has existing gradients: {plane.grad.abs().mean().item():.6f}")
+                        else:
+                            print(f"Plane {i} has no existing gradients")
+
+                    for i in range(3):
+                        # Get the spatial plane dimensions: shape (1, n_comp, height, width)
+                        plane_shape = getattr(model, plane_name)[i].shape
+                        height, width = plane_shape[2], plane_shape[3]
+                        print(f"Plane {i}: height={height}, width={width}")
+
+                        # Get the full feature planes: shape (1, n_comp, height, width)
+                        feat_stylized = getattr(model, plane_name)[i][0]      # (n_comp, height, width)
+                        feat_base = getattr(model_base, plane_name)[i][0]     # (n_comp, height, width)
+                    
+                        # Compute spatial differences along both dimensions
+                        # Horizontal differences (along width dimension)
+                        d1_h = feat_base[:, :, 1:] - feat_base[:, :, :-1]       # (n_comp, height, width-1)
+                        d2_h = feat_stylized[:, :, 1:] - feat_stylized[:, :, :-1]
+                        loss_h = torch.mean((d1_h - d2_h) ** 2)
+                        
+                        # Vertical differences (along height dimension) 
+                        d1_v = feat_base[:, 1:, :] - feat_base[:, :-1, :]       # (n_comp, height-1, width)
+                        d2_v = feat_stylized[:, 1:, :] - feat_stylized[:, :-1, :]
+                        loss_v = torch.mean((d1_v - d2_v) ** 2)
+                        
+                        loss += (loss_h + loss_v) / 2  # Average horizontal and vertical losses
+
+                    print(f"Spatial loss value: {(loss / 3).item():.10f}")    
+                    
+                    return loss / 3 
+
+
+                def depth_separation_loss(rgb_pred, depth_map_gt, separation_weight=1.0, threshold=0.5):
+                        """
+                        Directly encourage foreground-background separation in the model
+                        """
+                        depth_norm = normalize_depth(depth_map_gt)
+                        
+                        # Create foreground/background masks
+                        foreground_mask = (depth_norm < threshold).float()
+                        background_mask = (depth_norm >= threshold).float()
+                        
+                        # Compute mean colors for foreground and background
+                        if rgb_pred.dim() == 4:  # (1, 3, H, W)
+                            rgb_flat = rgb_pred.squeeze(0).permute(1, 2, 0).view(-1, 3)  # (H*W, 3)
+                            fg_mask_flat = foreground_mask.view(-1)  # (H*W,)
+                            bg_mask_flat = background_mask.view(-1)  # (H*W,)
+                        else:  # (H, W, 3)
+                            rgb_flat = rgb_pred.view(-1, 3)  # (H*W, 3)
+                            fg_mask_flat = foreground_mask.view(-1)  # (H*W,)
+                            bg_mask_flat = background_mask.view(-1)  # (H*W,)
+                        
+                        # Mean colors for foreground and background
+                        fg_mean = torch.sum(rgb_flat * fg_mask_flat.unsqueeze(1), dim=0) / (torch.sum(fg_mask_flat) + 1e-8)
+                        bg_mean = torch.sum(rgb_flat * bg_mask_flat.unsqueeze(1), dim=0) / (torch.sum(bg_mask_flat) + 1e-8)
+                        
+                        # Encourage color separation between foreground and background
+                        separation_loss = -torch.mean((fg_mean - bg_mean) ** 2)  # Negative because we want to maximize separation
+                        
+                        return separation_weight * separation_loss
+                         
+
                 
                 
                 # compute_image_loss(rgb_gt)
@@ -573,7 +709,6 @@ class StyleTrainer:
                     depth_tv_loss = 1.0 * (depth_h_variance + depth_w_variance) / 2.0
                     
                     if self.cfg.style.dataset_type == "dnerf":
-                        style_depth_zoe = normalize_depth(style_depth_zoe)
                         if self.cfg.style.fast:
                             nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss, gram_loss_depth, sinkkorn_loss_depth, sinkkorn_loss_all = nnfm_loss_fn(
                                 outputs=F.interpolate(
@@ -583,10 +718,12 @@ class StyleTrainer:
                                     mode="bilinear",
                                 ),
                                 styles=self.style_img.permute(2, 0, 1).unsqueeze(0),
-                                outputs_depth = 1.0 - normalize_depth((depth_map + 0.01 * depth_noise)).unsqueeze(0).unsqueeze(0),
-                                styles_depth = 1.0 - style_depth_zoe,
+                                # outputs_depth = 1.0 - normalize_depth((depth_map + 0.01 * depth_noise)).unsqueeze(0).unsqueeze(0),
+                                # styles_depth = 1.0 - style_depth_zoe,
+                                outputs_depth = normalize_depth((depth_map).unsqueeze(0).unsqueeze(0)),
+                                styles_depth = normalize_depth(style_depth_zoe),
                                 blocks=[2,],
-                                loss_names=[ "nn_with_depth_loss"],
+                                loss_names=[ "nn_with_depth_loss", "content_loss"],
                                 contents=F.interpolate(
                                     rgb_gt,
                                     size=None,
@@ -598,10 +735,12 @@ class StyleTrainer:
                             nn_loss, ws_loss,_, content_loss, nn_with_depth_loss, nn_only_depth_loss, gram_loss_depth, sinkkorn_loss_depth, sinkkorn_loss_all = nnfm_loss_fn(
                                 outputs=rgb_pred,
                                 styles=self.style_img.permute(2, 0, 1).unsqueeze(0),
-                                outputs_depth = 1.0 - normalize_depth((depth_map + 0.01 * depth_noise)).unsqueeze(0).unsqueeze(0),
-                                styles_depth = 1.0 - style_depth_zoe,
+                                # outputs_depth = 1.0 - normalize_depth((depth_map + 0.01 * depth_noise)).unsqueeze(0).unsqueeze(0),
+                                # styles_depth = 1.0 - style_depth_zoe,
+                                outputs_depth = normalize_depth((depth_map).unsqueeze(0).unsqueeze(0)),
+                                styles_depth = normalize_depth(style_depth_zoe),
                                 blocks=[2,],
-                                loss_names=[ "nn_with_depth_loss"],
+                                loss_names=[ "nn_with_depth_loss", "content_loss"],
                                 contents=rgb_gt,
                             )
                             
@@ -618,7 +757,7 @@ class StyleTrainer:
                                 outputs_depth = normalize_depth((depth_map).unsqueeze(0).unsqueeze(0)),
                                 styles_depth = normalize_depth(style_depth_zoe),
                                 blocks=[2,],
-                                loss_names=[ "nn_with_depth_loss"],
+                                loss_names=[ "nn_with_depth_loss", "content_loss"],
                                 contents=F.interpolate(
                                     rgb_gt,
                                     size=None,
@@ -633,7 +772,7 @@ class StyleTrainer:
                                 outputs_depth = normalize_depth((depth_map).unsqueeze(0).unsqueeze(0)),
                                 styles_depth = normalize_depth(style_depth_zoe),
                                 blocks=[2,],
-                                loss_names=[ "nn_with_depth_loss"],
+                                loss_names=[ "nn_with_depth_loss", "content_loss"],
                                 contents=rgb_gt,
                             )
                                 
@@ -642,25 +781,106 @@ class StyleTrainer:
                     # default: 0.005 * content_loss    
                     content_loss = 0.005 * content_loss
                     depth_content_loss = torch.mean((depth_map - depth_map_gt) ** 2)
-                    depth_content_loss = depth_content_loss
+                    depth_content_loss = depth_content_loss * 2000
 
                     
                         
                     if self.cfg.style.dataset_type == "dnerf":
-                        all_loss = nn_with_depth_loss +  content_loss + depth_content_loss + img_tv_loss + depth_tv_loss
+                        all_loss = nn_with_depth_loss 
                         #all_loss = nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
                         #all_loss = nn_only_depth_loss  + depth_content_loss 
                         #all_loss = nn_loss + 7*nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
                         
                     else:   
-                        all_loss = nn_with_depth_loss +  content_loss + depth_content_loss + img_tv_loss + depth_tv_loss
+                        all_loss = nn_with_depth_loss
                         #all_loss = nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + depth_content_loss
                         #all_loss = nn_only_depth_loss  + depth_content_loss 
                         #all_loss = nn_loss + 7*nn_only_depth_loss + content_loss + img_tv_loss + 5*depth_tv_loss + 10*depth_content_loss
                         
                     #all_loss =  nn_loss + content_loss + img_tv_loss
-                    all_loss.backward()
+                    loss_temporal_density = temporal_consistency_loss(model, model_base, times_train, plane_name='density_line_time', device=self.device)
+                    loss_temporal_rgb = temporal_consistency_loss(model, model_base, times_train, plane_name='app_line_time', device=self.device)
+                    loss_temporal = loss_temporal_density + loss_temporal_rgb
+                    loss_temporal_weight = 1000000000
+
+                    # Add spatial consistency loss
+                    # loss_spatial_density = spatial_consistency_loss(model, model_base, plane_name='density_plane', device=self.device)
+                    # loss_spatial_rgb = spatial_consistency_loss(model, model_base, plane_name='app_plane', device=self.device)
+                    # loss_spatial = loss_spatial_density + loss_spatial_rgb
+                    # loss_spatial_weight = 1000
+
+                    # depth_sep_loss = depth_separation_loss(rgb_pred, depth_map_gt, separation_weight=0.1, threshold=0.7)
+
+                    all_loss = all_loss + loss_temporal_weight * loss_temporal
+
+
+                    # DEBUG: Check gradients after temporal loss is added
+                    print(f"\n=== AFTER TEMPORAL LOSS ADDED ===")
+                    print(f"content_loss value: {content_loss:.6f}")
+                    print(f"depth_content_loss value: {depth_content_loss.item():.6f}")
+                    print(f"nn_with_depth_loss value: {nn_with_depth_loss.item():.6f}")
+                    #print(f"depth_separation_loss value: {depth_sep_loss.item():.6f}")
+                    print(f"Total loss value: {all_loss.item():.6f}")
+                    print(f"Total loss requires_grad: {all_loss.requires_grad}")
                     
+                    # Check if time line planes have gradients after temporal loss
+                    for i in range(3):
+                        density_time_plane = model.density_line_time[i]
+                        app_time_plane = model.app_line_time[i]
+                        
+                        print(f"Density time plane {i} requires_grad: {density_time_plane.requires_grad}")
+                        print(f"App time plane {i} requires_grad: {app_time_plane.requires_grad}")
+                        
+                        if density_time_plane.grad is not None:
+                            print(f"Density time plane {i} grad magnitude: {density_time_plane.grad.abs().mean().item():.6f}")
+                        if app_time_plane.grad is not None:
+                            print(f"App time plane {i} grad magnitude: {app_time_plane.grad.abs().mean().item():.6f}")
+
+
+
+                    summary_writer.add_scalar("train/all_loss", loss_temporal_density.item(), global_step=iteration)
+
+                    summary_writer.add_scalar("train/temporal_consistency_density", loss_temporal_density.item(), global_step=iteration)
+                    summary_writer.add_scalar("train/temporal_consistency_rgb", loss_temporal_rgb.item(), global_step=iteration)
+                    
+                    all_loss.backward()
+
+
+
+                    
+                    # DEBUG: Check gradients after backward pass
+                    print(f"\n=== AFTER BACKWARD PASS ===")
+                    temporal_grads_exist = False
+                    
+                    for i in range(3):
+                        density_time_plane = model.density_line_time[i]
+                        app_time_plane = model.app_line_time[i]
+                        
+                        if density_time_plane.grad is not None:
+                            grad_mag = density_time_plane.grad.abs().mean().item()
+                            print(f"Density time plane {i} grad after backward: {grad_mag:.6f}")
+                            if grad_mag > 1e-8:  # Check if gradient is significant
+                                temporal_grads_exist = True
+                        else:
+                            print(f"Density time plane {i} no grad after backward")
+                            
+                        if app_time_plane.grad is not None:
+                            grad_mag = app_time_plane.grad.abs().mean().item()
+                            print(f"App time plane {i} grad after backward: {grad_mag:.6f}")
+                            if grad_mag > 1e-8:  # Check if gradient is significant
+                                temporal_grads_exist = True
+                        else:
+                            print(f"App time plane {i} no grad after backward")
+                    
+                    if temporal_grads_exist:
+                        print("✅ TEMPORAL LOSS GRADIENTS ARE FLOWING!")
+                    else:
+                        print("❌ TEMPORAL LOSS GRADIENTS ARE NOT FLOWING (planes are frozen)")
+                    
+                    print("=" * 50)
+
+
+
                     
                     #rgb_pred_grad = 0
                     rgb_pred_grad = rgb_pred.grad.squeeze(0).permute(1, 2, 0).contiguous().clone().detach().view(-1, 3)
@@ -671,7 +891,7 @@ class StyleTrainer:
                     depth_map = depth_map.contiguous().clone().detach()
                     
                     
-                    return rgb_pred, depth_map, rgb_pred_grad, depth_map_grad, all_loss, rgb_pred.requires_grad, depth_map.requires_grad
+                    return rgb_pred, depth_map, rgb_pred_grad, depth_map_grad, all_loss, rgb_pred.requires_grad, depth_map.requires_grad, loss_temporal_density, loss_temporal_rgb
             else:
                 raise ValueError('optim_type not supported.')
 
@@ -755,7 +975,7 @@ class StyleTrainer:
             optimizer.zero_grad()
             total_loss.backward()
             if optim_type == 'style':
-                rgb_pred, depth_map, rgb_pred_grad, depth_map_grad, all_loss, rgb_pred_requires_grad, depth_map_requires_map = compute_image_loss(rgb_gt)
+                rgb_pred, depth_map, rgb_pred_grad, depth_map_grad, all_loss, rgb_pred_requires_grad, depth_map_requires_map, loss_temporal_density, loss_temporal_rgb = compute_image_loss(rgb_gt)
                 for batch_start in range(0, H * W, self.cfg.optim.batch_size):
                     rgb_pred, alphas_map, depth_map, weights, uncertainty = renderer(
                         rays_train[batch_start:batch_start + self.cfg.optim.batch_size],
@@ -787,6 +1007,8 @@ class StyleTrainer:
                     + f" train_psnr = {float(np.mean(PSNRs)):.2f}"
                     + f" test_psnr = {float(np.mean(PSNRs_test)):.2f}"
                     + f" mse = {loss:.6f}"
+                    + f" temp_cons = {loss_temporal_density.item():.6f}"
+                    + f" temp_cons_rgb = {loss_temporal_rgb.item():.6f}"
                 )
                 PSNRs = []
 

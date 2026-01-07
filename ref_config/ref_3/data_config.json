@@ -1,6 +1,6 @@
 {
-    "dataset_type": "dnerf", 
-    "scene_name": "arf",
+    "dataset_type": "dnerf",
+    "scene_name": "3dv",
     "style_img": [
         "data/style/styleD/pearl.jpg"
     ],
@@ -9,6 +9,5 @@
         0
     ],
     "color_pre": true,
-    "style_name": "arf"
+    "style_name": "exp"
 }
-

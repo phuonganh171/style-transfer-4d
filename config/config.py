@@ -108,6 +108,9 @@ class Data_Config:
     nv3d_ndc_eval_step: int = 1
     nv3d_ndc_eval_index: int = 0
     nv3d_ndc_sphere_scale: float = 1.0
+    
+    # for nerfies
+    nerfies_image_scale: int = 1
 
     # Hierachical Sampling for Neural3D_NDC
     stage_1_iteration: int = 300000
@@ -179,8 +182,8 @@ class Config:
     
     stylize: bool = False
 
-    systems: System_Config = System_Config()
-    model: Model_Config = Model_Config()
-    data: Data_Config = Data_Config()
-    optim: Optim_Config = Optim_Config()
-    style: Style_Config = Style_Config()
+    systems: System_Config = field(default_factory=System_Config)
+    model: Model_Config = field(default_factory=Model_Config)
+    data: Data_Config = field(default_factory=Data_Config)
+    optim: Optim_Config = field(default_factory=Optim_Config)
+    style: Style_Config = field(default_factory=Style_Config)

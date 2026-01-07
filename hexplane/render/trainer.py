@@ -370,7 +370,7 @@ class Trainer:
                 )
 
             # Loss on the rendered and gt depth maps.
-            if self.cfg.model.depth_loss and self.cfg.model.depth_loss_weight > 0:
+            if self.cfg.model.depth_loss and self.cfg.model.depth_loss_weight > 0 and self.depth_data and depth is not None:
                 depth_loss = (depth_map.unsqueeze(-1) - depth) ** 2
                 mask = depth != 0
                 depth_loss = (

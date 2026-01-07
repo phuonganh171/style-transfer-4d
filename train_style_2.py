@@ -17,30 +17,54 @@ from hexplane.model import init_model
 from config.config import Config
 from hexplane.dataloader import get_test_dataset, get_train_dataset
 
-def prepocess_style(style_img, H, W):
+def preprocess_style(style_img, H, W):
     style_h, style_w = style_img.shape[:2]
     #ic(style_h, style_w)
     content_long_side = max([H, W])
     if style_h > style_w:
-        style_img = cv2.resize(
-            style_img,
-            (int(content_long_side / style_h * style_w), content_long_side),
-            interpolation=cv2.INTER_AREA,
-        )
+        new_h = content_long_side
+        new_w = int(content_long_side / style_h * style_w)
+        
     else:
-        style_img = cv2.resize(
-            style_img,
-            (content_long_side, int(content_long_side / style_w * style_h)),
-            interpolation=cv2.INTER_AREA,
-        )
+        new_w = content_long_side
+        new_h = int(content_long_side / style_w * style_h)
 
     ic(H, W, style_h, style_w, style_img.shape[0], style_img.shape[1])
-
+    
+    # Resize to the calculated new dimensions
     style_img = cv2.resize(
         style_img,
-        (style_img.shape[1] // 2, style_img.shape[0] // 2),
+        (new_w, new_h),
         interpolation=cv2.INTER_AREA,
-    )  # this is to replace the downsampling in optimization loop
+    )
+    
+    downscale = 4
+    new_h = new_h // downscale
+    new_w = new_w // downscale
+    
+    # Resize again after downscaling
+    style_img = cv2.resize(
+        style_img,
+        (new_w, new_h),
+        interpolation=cv2.INTER_AREA,
+    )
+    
+    # Calculate number of tiles needed
+    num_tiles = int(np.ceil(W / new_w))
+    
+    # Create tiled version by repeating horizontally
+    if num_tiles > 1:
+        style_img = np.tile(style_img, (1, num_tiles, 1))  # [H, W*n, C]
+        style_img = style_img[:, :W, :]  # [H, W, C]
+    else:
+        # If no tiling needed, just crop or pad to target width
+        if style_img.shape[1] > W:
+            style_img = style_img[:, :W, :]
+        elif style_img.shape[1] < W:
+            # Pad with edge values
+            pad_width = W - style_img.shape[1]
+            style_img = np.pad(style_img, ((0, 0), (0, pad_width), (0, 0)), mode='edge')
+
     return style_img
 
 
@@ -77,11 +101,10 @@ if cfg.style.style_multiview:
 # style image
 from glob import glob
 style_img = imageio.imread(cfg.style.style_img[0]).astype(np.float32) / 255.0
-depth_style_img = imageio.imread('./data/style/styleD/pearl_depth.png').astype(np.float32)
 
 cfg.style.style_name = style_dict["style_name"]
-#cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
-#cfg.style.tmpl_idx_train = style_dict["tmpl_idx_train"]
+cfg.style.tmpl_idx_test = style_dict["tmpl_idx_test"]
+cfg.style.tmpl_idx_train = style_dict["tmpl_idx_train"]
 cfg.style.ref_data_dir = "./dataset/neural_3D/{}".format(
     cfg.style.scene_name) if cfg.style.dataset_type == 'neural3D_NDC' else "./dataset/dnerf/{}".format(
     cfg.style.scene_name)
@@ -105,14 +128,6 @@ summary_writer = SummaryWriter(logfolder)
 imageio.imwrite(
         f'{logfolder}/style_image.png',
         np.clip(style_img * 255.0, 0.0, 255.0).astype(np.uint8),
-    )
-min_depth = np.min(depth_style_img)
-max_depth = np.max(depth_style_img)
-depth_style_img = (depth_style_img - min_depth) / (max_depth - min_depth)
-depth_style_img = np.repeat(depth_style_img[:, :, np.newaxis], 3, axis=2)
-imageio.imwrite(
-        f'{logfolder}/style_depth.png',
-        np.clip(depth_style_img * 255.0, 0.0, 255.0).astype(np.uint8),
     )
 
 os.makedirs(f"{logfolder}/imgs_vis", exist_ok=True)
@@ -149,11 +164,11 @@ HexPlane.add_fix_density_attr()
 HexPlane.turn_off_viewdep()
 
 # freeze density function
-HexPlane.freeze_density()
-#HexPlane.unfreeze_density()
+# HexPlane.freeze_density()
+HexPlane.unfreeze_density()
 
 W, H = train_dataset.img_wh
-style_img = prepocess_style(style_img,H,W)
+style_img = preprocess_style(style_img,H,W)
 
 style_h, style_w = style_img.shape[:2]
 
@@ -189,7 +204,6 @@ elif cfg.style.dataset_type == "dnerf":
 
 # init trainer.
 style_img = torch.from_numpy(style_img).to(device=device)
-depth_style_img = torch.from_numpy(depth_style_img).to(device=device)
 
 print(style_img.shape)
 

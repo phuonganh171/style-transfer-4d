@@ -1,0 +1,114 @@
+systems:
+  basedir: "./logs"
+  add_timestamp: True
+  vis_every: 500
+  progress_refresh_rate: 10
+
+model:
+  model_name: "HexPlane"
+  N_voxel_init: 262144  # 64^3
+  N_voxel_final: 200000000  # 200^3
+  time_grid_init: 16
+  time_grid_final: 128
+  upsampling_type: "unaligned"
+  upsample_list: [3000, 6000, 9000, 12000, 15000]
+  update_emptymask_list: [4000, 8000, 12000, 16000, 20000]
+  
+  # Optimized for broom dataset (197 frames, high resolution)
+  density_n_comp: [24, 24, 24]
+  app_n_comp: [48, 48, 48]
+  density_dim: 8
+  app_dim: 27
+  DensityMode: "general_MLP"
+  AppMode: "general_MLP"
+  
+  # Fusion methods
+  fusion_one: "multiply"
+  fusion_two: "multiply"
+  
+  # Initialization
+  init_scale: 0.1
+  init_shift: 0.0
+  
+  # Feature settings
+  fea2denseAct: "softplus"
+  density_shift: -10.0
+  distance_scale: 25.0
+  
+  # View-dependent features
+  app_view_pe: 2
+  app_fea_pe: 2
+  
+  # Regularization weights (tuned for broom)
+  TV_weight_density: 0.0005
+  TV_weight_app: 0.0005
+  L1_weight_density: 0.0
+  L1_weight_app: 0.0
+
+data:
+  datadir: "./data/hypernerf/broom"
+  dataset_name: "nerfies"
+  scene_bbox_min: [-1.0, -1.0, -1.0]
+  scene_bbox_max: [1.0, 1.0, 1.0]
+  downsample: 1.0
+  time_scale: 1.0
+  
+  # Broom-specific settings
+  nerfies_image_scale: 2  # Use 2x scale for good quality/speed balance
+  
+  # Data sampling optimized for broom
+  datasampler_type: "rays"
+  N_vis: 10
+  N_random_pose: 2000
+  cal_fine_bbox: True  # Calculate fine bbox for better performance
+  
+  # Hierarchical sampling for complex scenes
+  stage_1_iteration: 5000
+  stage_2_iteration: 10000
+  stage_3_iteration: 5000
+  key_f_num: 20
+  stage_1_gamma: 0.5
+  stage_2_gamma: 0.5
+  stage_3_alpha: 0.1
+
+optim:
+  n_iters: 40000
+  n_iters_style: 45000
+  batch_size: 2048  # Reduced for high-res images
+  lr: 0.01
+  lr_decay_type: "exp"
+  lr_decay_step: 40000
+  lr_decay_target_ratio: 0.1
+  beta1: 0.9
+  beta2: 0.999
+
+# Style-specific settings
+style:
+  dataset_type: "nerfies"
+  fast: True
+  tmpl_idx_test: [0, 50, 100, 150]  # Multiple template indices for broom
+
+# Rendering settings
+render_test: True
+render_path: True
+render_train: False
+
+# Stylization
+stylize: True
+expname: "nerfies_broom_3dv_wall"
+
+# Broom dataset specific settings
+broom:
+  # Scene information from broom dataset
+  scene_center: [0.0265636170467348, -0.09419539608257846, 14.431071362660509]
+  scene_scale: 0.04
+  near: 0.03613497594624302
+  far: 1.4757525785797116
+  
+  # Image dimensions (2x scale)
+  img_width: 536
+  img_height: 960
+  
+  # Memory optimization for large dataset
+  use_stack: False
+  chunk_size: 1024

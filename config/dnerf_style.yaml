@@ -24,7 +24,7 @@ model:
 
 
 data:
-  datadir: "./data/dnerf_data/jumpingjacks"
+  datadir: "./data/dnerf_data/lego"
   scene_bbox_min: [-1.5, -1.5, -1.5]
   scene_bbox_max: [1.5, 1.5, 1.5]
   downsample: 2.0
@@ -40,5 +40,5 @@ render_path: True
 render_train: False
 
 stylize: True
-expname: dnerf_style_jumpingjacks_arf_pearl
+expname: dnerf_lego_3dv_viewdep_wall_3
 
