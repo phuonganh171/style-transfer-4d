@@ -164,7 +164,7 @@ HexPlane.add_fix_density_attr()
 HexPlane.turn_off_viewdep()
 
 # freeze density function
-HexPlane.freeze_density()
+# HexPlane.freeze_density()
 # HexPlane.unfreeze_density()
 
 W, H = train_dataset.img_wh
