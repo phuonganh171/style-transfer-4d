@@ -51,4 +51,4 @@ render_path: True
 render_train: False
 
 stylize: True
-expname: nv3d_coffee_martini_geo
+expname: sds_check_nv3d_cook_spinach
