@@ -103,6 +103,17 @@ class SDSNormal:
         self.min_step, self.max_step = 50, 950
         self.guidance_scale = 30.0
 
+        self.pipe.enable_attention_slicing("max")
+        # try:
+        #     self.pipe.enable_xformers_memory_efficient_attention()
+        # except Exception:
+        #     pass
+
+        del self.pipe
+        torch.cuda.empty_cache()
+        
+        self.vae.to(dtype=torch.float32)
+
         for m in [self.vae, self.unet, self.text_encoder]:
             for p in m.parameters():
                 p.requires_grad_(False)
@@ -121,23 +132,35 @@ class SDSNormal:
 
     def sds_loss(self, normal_rgb, prompt, generator=None):
         # normal_rgb [1,3,H,W] in [0,1]
-        x = F.interpolate(normal_rgb, (512, 512), mode="bilinear", align_corners=False)
+        x = F.interpolate(normal_rgb.contiguous().float(), (512, 512), mode="bilinear", align_corners=False)
         x = 2 * x - 1  # [-1,1]
+        
+        with torch.autocast(device_type="cuda", enabled=False):
+            posterior = self.vae.encode(x)
+            latents = posterior.latent_dist.mean * 0.18215
 
-        latents = self.vae.encode(x.half()).latent_dist.sample()
-        latents = latents * 0.18215
+
+        #latents = self.vae.encode(x.half()).latent_dist.sample()
+        #latents = latents * 0.18215
+        latents_unet = latents.to(dtype=self.unet.dtype)  # usually fp16
 
         t = torch.randint(
         self.min_step, self.max_step, (1,),
         device=self.device, generator=generator).long()
         
-        noise = torch.randn(
-            latents.shape, device=latents.device, dtype=latents.dtype, generator=generator)
-        
-        noisy = self.scheduler.add_noise(latents, noise, t)
+        if generator is None:
+            noise = torch.randn_like(latents_unet)
+        else:
+            noise = torch.randn(
+                latents_unet.shape,
+                device=latents_unet.device,
+                dtype=latents_unet.dtype,
+                generator=generator,
+            )
+        noisy = self.scheduler.add_noise(latents_unet, noise, t)
 
         emb = self.encode_text(prompt)
-        noisy_in = torch.cat([noisy, noisy], dim=0)
+        noisy_in = torch.cat([noisy.detach(), noisy.detach()], dim=0)
         t_in = torch.cat([t, t], dim=0)
 
         with torch.no_grad():
@@ -146,11 +169,11 @@ class SDSNormal:
         eps_u, eps_c = eps.chunk(2, dim=0)
         eps_hat = eps_u + self.guidance_scale * (eps_c - eps_u)
 
-        w = (1 - self.scheduler.alphas_cumprod[t]).view(1, 1, 1, 1)
-        grad = w * (eps_hat - noise)
+        w = (1 - self.scheduler.alphas_cumprod[t]).view(1, 1, 1, 1).to(latents_unet.dtype)
+        grad = (w * (eps_hat - noise)).to(latents.dtype) 
 
         target = (latents - grad).detach()
-        loss = 0.5 * F.mse_loss(latents.float(), target.float(), reduction="mean")
+        loss = 0.5 * F.mse_loss(latents, target, reduction="mean")
         return loss
 
 
@@ -217,12 +240,11 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
     def one_step(step_idx):
         optim.zero_grad()
         
-        total_loss = 0.0
+        total_loss_val = 0.0
         grad_norm = 0.0
         last_depth = None
         
         if schedule is None:
-            # fallback random
             K = 3
             ids = torch.randint(0, len(train_dataset), (K,)).tolist()
             step_items = []
@@ -235,6 +257,7 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
         else:
             step_items = schedule[step_idx]
 
+        n_items = len(step_items)
         for img_id, ray_idx in step_items:
             data = train_dataset[img_id]
             rays = data["rays"].view(-1, data["rays"].shape[-1]).to(device)
@@ -254,25 +277,24 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
                 is_train=True,
             )
 
-            # if rays are subsampled, depth is 1D and cannot reshape to full HxW
-            # use a square-ish reshape only for SDS input
             side = int((depth.numel()) ** 0.5)
             depth_hw = depth[: side * side].view(side, side)
 
             normal = depth_to_normal(depth_hw)
             loss_i = sds.sds_loss(normal, prompt, generator=gen)
-            total_loss = total_loss + loss_i
+            (loss_i / n_items).backward()
+            total_loss_val += loss_i.item()
             last_depth = depth_hw.detach().cpu().numpy()
 
-        total_loss = total_loss / len(step_items)
-        total_loss.backward()
+            del depth, depth_hw, normal, loss_i, rays, times, idx_t
+            torch.cuda.empty_cache()
 
         for p in params:
             if p.grad is not None:
                 grad_norm += p.grad.detach().abs().mean().item()
 
         optim.step()
-        return total_loss.item(), grad_norm, last_depth
+        return total_loss_val / n_items, grad_norm, last_depth
 
     print(f"[{tag}] Optimizing {pname} with prompt: {prompt}")
 
@@ -523,6 +545,9 @@ def main():
     run_ablation_suite(model, train_dataset, cfg, device, n_samples, white_bg, ndc_ray)        
 
 if __name__ == "__main__":
+    torch.backends.cudnn.enabled = False
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
     main()
     
 #     python sds_normal_sanity.py \
