@@ -10,8 +10,12 @@ from hexplane.model import init_model
 from hexplane.dataloader import get_train_dataset, get_test_dataset
 from hexplane.render.render import OctreeRender_trilinear_fast as renderer
 
+import copy
 import random
 from collections import defaultdict
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 def set_global_seed(seed: int):
     random.seed(seed)
@@ -25,18 +29,42 @@ def mean_std(vals):
     return float(arr.mean()), float(arr.std(ddof=0))
 
 
-def build_fixed_schedule(train_dataset, num_steps, K, rays_per_view, seed):
+def save_depth_image(depth_np, path):
+    fig, ax = plt.subplots(1, 1, figsize=(4, 4))
+    im = ax.imshow(depth_np, cmap="turbo")
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    ax.set_axis_off()
+    fig.savefig(path, bbox_inches="tight", dpi=100)
+    plt.close(fig)
+
+
+def save_normal_image(normal_np, path):
+    """normal_np: [3, H, W] in [0, 1]"""
+    rgb = np.transpose(normal_np, (1, 2, 0))
+    rgb = np.clip(rgb, 0.0, 1.0)
+    fig, ax = plt.subplots(1, 1, figsize=(4, 4))
+    ax.imshow(rgb)
+    ax.set_axis_off()
+    fig.savefig(path, bbox_inches="tight", dpi=100)
+    plt.close(fig)
+
+
+def build_fixed_schedule(train_dataset, num_steps, K, patch_size, seed):
     rng = np.random.RandomState(seed)
+    W, H = train_dataset.img_wh
+    ps = min(patch_size, H, W)
     schedule = []
     for _ in range(num_steps):
         step_items = []
         for _ in range(K):
             img_id = int(rng.randint(0, len(train_dataset)))
-            data = train_dataset[img_id]
-            n_rays = data["rays"].view(-1, data["rays"].shape[-1]).shape[0]
-            m = min(rays_per_view, n_rays)
-            ray_idx = rng.choice(n_rays, size=m, replace=False)
-            step_items.append((img_id, ray_idx.astype(np.int64)))
+            h0 = int(rng.randint(0, H - ps + 1)) if H > ps else 0
+            w0 = int(rng.randint(0, W - ps + 1)) if W > ps else 0
+            rows = np.arange(h0, h0 + ps)
+            cols = np.arange(w0, w0 + ps)
+            grid_h, grid_w = np.meshgrid(rows, cols, indexing="ij")
+            ray_idx = (grid_h * W + grid_w).ravel().astype(np.int64)
+            step_items.append((img_id, ray_idx))
         schedule.append(step_items)
     return schedule
 
@@ -76,12 +104,17 @@ def depth_to_normal(depth_hw):
     depth_hw: [H, W], differentiable
     return: [1, 3, H, W] in [0, 1]
     """
-    dzdx = torch.zeros_like(depth_hw)
-    dzdy = torch.zeros_like(depth_hw)
-    dzdx[:, :-1] = depth_hw[:, 1:] - depth_hw[:, :-1]
-    dzdy[:-1, :] = depth_hw[1:, :] - depth_hw[:-1, :]
+    H, W = depth_hw.shape
+    d_min = depth_hw.min()
+    d_max = depth_hw.max()
+    d = (depth_hw - d_min) / (d_max - d_min + 1e-8)
 
-    n = torch.stack([-dzdx, -dzdy, torch.ones_like(depth_hw)], dim=0)  # [3,H,W]
+    dzdx = torch.zeros_like(d)
+    dzdy = torch.zeros_like(d)
+    dzdx[:, :-1] = (d[:, 1:] - d[:, :-1]) * W
+    dzdy[:-1, :] = (d[1:, :] - d[:-1, :]) * H
+
+    n = torch.stack([-dzdx, -dzdy, torch.ones_like(d)], dim=0)  # [3,H,W]
     n = F.normalize(n, dim=0, eps=1e-6)
     n_rgb = (n + 1.0) * 0.5
     return n_rgb.unsqueeze(0)  # [1,3,H,W]
@@ -104,11 +137,6 @@ class SDSNormal:
         self.guidance_scale = 30.0
 
         self.pipe.enable_attention_slicing("max")
-        # try:
-        #     self.pipe.enable_xformers_memory_efficient_attention()
-        # except Exception:
-        #     pass
-
         del self.pipe
         torch.cuda.empty_cache()
         
@@ -130,50 +158,87 @@ class SDSNormal:
         emb = self.text_encoder(tok)[0]  # [2,77,C]
         return emb
 
-    def sds_loss(self, normal_rgb, prompt, generator=None):
-        # normal_rgb [1,3,H,W] in [0,1]
+    def sds_loss(self, normal_rgb, text_emb, generator=None):
         x = F.interpolate(normal_rgb.contiguous().float(), (512, 512), mode="bilinear", align_corners=False)
-        x = 2 * x - 1  # [-1,1]
-        
-        with torch.autocast(device_type="cuda", enabled=False):
-            posterior = self.vae.encode(x)
-            latents = posterior.latent_dist.mean * 0.18215
+        x = 2 * x - 1
 
+        # --- OLD: backprop through VAE encoder (gradient too attenuated) ---
+        # with torch.autocast(device_type="cuda", enabled=False):
+        #     posterior = self.vae.encode(x)
+        #     latents = posterior.latent_dist.mean * 0.18215
+        #
+        # latents_unet = latents.to(dtype=self.unet.dtype)
+        #
+        # t = torch.randint(
+        #     self.min_step, self.max_step, (1,),
+        #     device=self.device, generator=generator,
+        # ).long()
+        #
+        # if generator is None:
+        #     noise = torch.randn_like(latents_unet)
+        # else:
+        #     noise = torch.randn(
+        #         latents_unet.shape,
+        #         device=latents_unet.device,
+        #         dtype=latents_unet.dtype,
+        #         generator=generator,
+        #     )
+        # noisy = self.scheduler.add_noise(latents_unet, noise, t)
+        #
+        # noisy_in = torch.cat([noisy.detach(), noisy.detach()], dim=0)
+        # t_in = torch.cat([t, t], dim=0)
+        #
+        # with torch.no_grad():
+        #     eps = self.unet(noisy_in, t_in, encoder_hidden_states=text_emb).sample
+        #
+        # eps_u, eps_c = eps.chunk(2, dim=0)
+        # eps_hat = eps_u + self.guidance_scale * (eps_c - eps_u)
+        #
+        # w = (1 - self.scheduler.alphas_cumprod[t]).view(1, 1, 1, 1).to(latents_unet.dtype)
+        # grad = (w * (eps_hat - noise)).to(latents.dtype)
+        #
+        # target = (latents - grad).detach()
+        # loss = 0.5 * F.mse_loss(latents, target, reduction="mean")
+        # return loss
 
-        #latents = self.vae.encode(x.half()).latent_dist.sample()
-        #latents = latents * 0.18215
-        latents_unet = latents.to(dtype=self.unet.dtype)  # usually fp16
-
-        t = torch.randint(
-        self.min_step, self.max_step, (1,),
-        device=self.device, generator=generator).long()
-        
-        if generator is None:
-            noise = torch.randn_like(latents_unet)
-        else:
-            noise = torch.randn(
-                latents_unet.shape,
-                device=latents_unet.device,
-                dtype=latents_unet.dtype,
-                generator=generator,
-            )
-        noisy = self.scheduler.add_noise(latents_unet, noise, t)
-
-        emb = self.encode_text(prompt)
-        noisy_in = torch.cat([noisy.detach(), noisy.detach()], dim=0)
-        t_in = torch.cat([t, t], dim=0)
-
+        # --- NEW: decode SDS target to image space, skip VAE encoder backprop ---
         with torch.no_grad():
-            eps = self.unet(noisy_in, t_in, encoder_hidden_states=emb).sample
+            with torch.autocast(device_type="cuda", enabled=False):
+                latents = self.vae.encode(x).latent_dist.mean * 0.18215
+            latents_unet = latents.to(dtype=self.unet.dtype)
 
-        eps_u, eps_c = eps.chunk(2, dim=0)
-        eps_hat = eps_u + self.guidance_scale * (eps_c - eps_u)
+            t = torch.randint(
+                self.min_step, self.max_step, (1,),
+                device=self.device, generator=generator,
+            ).long()
 
-        w = (1 - self.scheduler.alphas_cumprod[t]).view(1, 1, 1, 1).to(latents_unet.dtype)
-        grad = (w * (eps_hat - noise)).to(latents.dtype) 
+            if generator is None:
+                noise = torch.randn_like(latents_unet)
+            else:
+                noise = torch.randn(
+                    latents_unet.shape,
+                    device=latents_unet.device,
+                    dtype=latents_unet.dtype,
+                    generator=generator,
+                )
+            noisy = self.scheduler.add_noise(latents_unet, noise, t)
 
-        target = (latents - grad).detach()
-        loss = 0.5 * F.mse_loss(latents, target, reduction="mean")
+            noisy_in = torch.cat([noisy, noisy], dim=0)
+            t_in = torch.cat([t, t], dim=0)
+            eps = self.unet(noisy_in, t_in, encoder_hidden_states=text_emb).sample
+
+            eps_u, eps_c = eps.chunk(2, dim=0)
+            eps_hat = eps_u + self.guidance_scale * (eps_c - eps_u)
+
+            w = (1 - self.scheduler.alphas_cumprod[t]).view(1, 1, 1, 1).to(latents_unet.dtype)
+            grad_latent = (w * (eps_hat - noise)).to(latents.dtype)
+
+            target_latent = latents - grad_latent
+            target_img = self.vae.decode(target_latent / 0.18215).sample
+            target_img = (target_img.clamp(-1, 1) + 1) / 2
+
+        target_x = F.interpolate(target_img, normal_rgb.shape[2:], mode="bilinear", align_corners=False)
+        loss = 0.5 * F.mse_loss(normal_rgb, target_x.detach(), reduction="mean")
         return loss
 
 
@@ -207,34 +272,25 @@ def pick_geom_params(model, mode="density_line_time"):
 
 
 
-import copy
-import numpy as np
-import torch
-
-def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, ndc_ray,
+def run_single_prompt(model, sds, train_dataset, cfg, device, n_samples, white_bg, ndc_ray,
                       prompt, tag, num_steps=200, save_every=25, param_mode="density_full_plus_basis", seed=0, schedule=None):
     model.train()
-    sds = SDSNormal(device=device)
-    
+
     gen = torch.Generator(device=device)
     gen.manual_seed(seed + 1234)
-    
-    #debug_prompt_sensitivity(sds, device=device)
+
+    text_emb = sds.encode_text(prompt)
 
     params, pname = pick_geom_params(model, mode=param_mode)
 
     if param_mode == "time_only":
-        lr = 1e-3
+        lr = 5e-3
     elif param_mode == "density_full":
-        lr = 5e-4
-    else:  # density_full_plus_basis
-        lr = 2e-4
+        lr = 2e-3
+    else:
+        lr = 1e-3
 
     optim = torch.optim.Adam(params, lr=lr)
-
-    data = train_dataset[0]
-    rays_train = data["rays"].view(-1, data["rays"].shape[-1]).to(device)
-    times_train = data["time"].view(-1, data["time"].shape[-1]).to(device)
     W, H = train_dataset.img_wh
 
     def one_step(step_idx):
@@ -243,16 +299,20 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
         total_loss_val = 0.0
         grad_norm = 0.0
         last_depth = None
+        last_normal = None
         
         if schedule is None:
             K = 3
+            ps = min(256, H, W)
             ids = torch.randint(0, len(train_dataset), (K,)).tolist()
             step_items = []
             for img_id in ids:
-                data = train_dataset[img_id]
-                n_rays = data["rays"].view(-1, data["rays"].shape[-1]).shape[0]
-                m = min(n_rays, 65536)
-                ray_idx = torch.randperm(n_rays)[:m].cpu().numpy()
+                h0 = random.randint(0, H - ps) if H > ps else 0
+                w0 = random.randint(0, W - ps) if W > ps else 0
+                rows = np.arange(h0, h0 + ps)
+                cols = np.arange(w0, w0 + ps)
+                grid_h, grid_w = np.meshgrid(rows, cols, indexing="ij")
+                ray_idx = (grid_h * W + grid_w).ravel()
                 step_items.append((img_id, ray_idx))
         else:
             step_items = schedule[step_idx]
@@ -267,7 +327,7 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
             rays = rays[idx_t]
             times = times[idx_t]
 
-            _, _, depth, _, _ = renderer(
+            rgb_map, _, depth, _, _ = renderer(
                 rays, times, model,
                 chunk=cfg.optim.batch_size,
                 N_samples=n_samples,
@@ -279,14 +339,18 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
 
             side = int((depth.numel()) ** 0.5)
             depth_hw = depth[: side * side].view(side, side)
+            rgb_hw = rgb_map[: side * side].view(side, side, 3)
+            rgb_chw = rgb_hw.permute(2, 0, 1).unsqueeze(0)  # [1,3,H,W]
 
-            normal = depth_to_normal(depth_hw)
-            loss_i = sds.sds_loss(normal, prompt, generator=gen)
+            # normal = depth_to_normal(depth_hw)
+            # loss_i = sds.sds_loss(normal, text_emb, generator=gen)
+            loss_i = sds.sds_loss(rgb_chw, text_emb, generator=gen)
             (loss_i / n_items).backward()
             total_loss_val += loss_i.item()
             last_depth = depth_hw.detach().cpu().numpy()
+            last_normal = rgb_hw.detach().cpu().numpy().transpose(2, 0, 1)
 
-            del depth, depth_hw, normal, loss_i, rays, times, idx_t
+            del depth, depth_hw, rgb_map, rgb_hw, rgb_chw, loss_i, rays, times, idx_t
             torch.cuda.empty_cache()
 
         for p in params:
@@ -294,26 +358,45 @@ def run_single_prompt(model, train_dataset, cfg, device, n_samples, white_bg, nd
                 grad_norm += p.grad.detach().abs().mean().item()
 
         optim.step()
-        return total_loss_val / n_items, grad_norm, last_depth
+        return total_loss_val / n_items, grad_norm, last_depth, last_normal
 
     print(f"[{tag}] Optimizing {pname} with prompt: {prompt}")
 
-    os.makedirs("debug_sds_normal", exist_ok=True)
+    tag_dir = f"debug_sds_normal/{tag}"
+    os.makedirs(tag_dir, exist_ok=True)
 
+    loss_history = []
     depth0 = None
     depthT = None
     for i in range(num_steps):
-        loss, grad, depth_np = one_step(i)
+        loss, grad, depth_np, normal_np = one_step(i)
+        loss_history.append(loss)
+
         if i == 0:
             depth0 = depth_np.copy()
-            np.save(f"debug_sds_normal/depth_{tag}_000.npy", depth0)
+            save_depth_image(depth0, f"{tag_dir}/depth_000.png")
+            save_normal_image(normal_np, f"{tag_dir}/normal_000.png")
+
         if i % save_every == 0:
-            np.save(f"debug_sds_normal/depth_{tag}_{i:03d}.npy", depth_np)
+            save_depth_image(depth_np, f"{tag_dir}/depth_{i:03d}.png")
+            save_normal_image(normal_np, f"{tag_dir}/normal_{i:03d}.png")
+
         if i == num_steps - 1:
             depthT = depth_np.copy()
-            np.save(f"debug_sds_normal/depth_{tag}_final.npy", depthT)
+            save_depth_image(depthT, f"{tag_dir}/depth_final.png")
+            save_normal_image(normal_np, f"{tag_dir}/normal_final.png")
 
-        #print(f"[{tag}][{i:03d}] loss={loss:.4f}, grad={grad:.6e}")
+        if i % 10 == 0 or i == num_steps - 1:
+            print(f"  [{tag}][{i:03d}/{num_steps}] loss={loss:.6f}  grad={grad:.6e}")
+
+    fig, ax = plt.subplots(figsize=(8, 3))
+    ax.plot(loss_history)
+    ax.set_xlabel("step")
+    ax.set_ylabel("SDS loss")
+    ax.set_title(f"Loss curve: {tag}")
+    ax.grid(True, alpha=0.3)
+    fig.savefig(f"{tag_dir}/loss.png", bbox_inches="tight", dpi=100)
+    plt.close(fig)
 
     return depth0, depthT
 
@@ -356,6 +439,7 @@ def rel_l1_stack(a_list, b_list):
 
 def run_prompt_separation_test(
     base_model,
+    sds,
     train_dataset,
     cfg,
     device,
@@ -372,14 +456,13 @@ def run_prompt_separation_test(
     
     set_global_seed(seed)
     eval_ids = build_eval_ids(train_dataset)
-    schedule = build_fixed_schedule(train_dataset, num_steps, K=3, rays_per_view=65536, seed=seed)
+    schedule = build_fixed_schedule(train_dataset, num_steps, K=3, patch_size=256, seed=seed)
 
-    # Clone from same initialization
     model_a = copy.deepcopy(base_model).to(device)
     model_b = copy.deepcopy(base_model).to(device)
 
     a0, aT = run_single_prompt(
-        model_a, train_dataset, cfg, device, n_samples, white_bg, ndc_ray,
+        model_a, sds, train_dataset, cfg, device, n_samples, white_bg, ndc_ray,
         prompt=prompt_a, tag=f"{run_name}_A",
         param_mode=param_mode,
         num_steps=num_steps,
@@ -387,8 +470,10 @@ def run_prompt_separation_test(
         seed=seed,
         schedule=schedule,
     )
+    torch.cuda.empty_cache()
+
     b0, bT = run_single_prompt(
-        model_b, train_dataset, cfg, device, n_samples, white_bg, ndc_ray,
+        model_b, sds, train_dataset, cfg, device, n_samples, white_bg, ndc_ray,
         prompt=prompt_b, tag=f"{run_name}_B",
         param_mode=param_mode,
         num_steps=num_steps,
@@ -406,6 +491,25 @@ def run_prompt_separation_test(
     base_eval = render_eval_depths(base_model, train_dataset, eval_ids, cfg, n_samples, white_bg, ndc_ray, device)
     a_eval = render_eval_depths(model_a, train_dataset, eval_ids, cfg, n_samples, white_bg, ndc_ray, device)
     b_eval = render_eval_depths(model_b, train_dataset, eval_ids, cfg, n_samples, white_bg, ndc_ray, device)
+
+    eval_dir = f"debug_sds_normal/{run_name}"
+    os.makedirs(eval_dir, exist_ok=True)
+    n_eval = len(eval_ids)
+    fig, axes = plt.subplots(3, n_eval, figsize=(2.5 * n_eval, 7))
+    for j in range(n_eval):
+        vmin = min(base_eval[j].min(), a_eval[j].min(), b_eval[j].min())
+        vmax = max(base_eval[j].max(), a_eval[j].max(), b_eval[j].max())
+        for row, (label, imgs) in enumerate([("base", base_eval), ("A", a_eval), ("B", b_eval)]):
+            ax = axes[row, j] if n_eval > 1 else axes[row]
+            ax.imshow(imgs[j], cmap="turbo", vmin=vmin, vmax=vmax)
+            ax.set_axis_off()
+            if j == 0:
+                ax.set_ylabel(label, fontsize=10)
+            if row == 0:
+                ax.set_title(f"id={eval_ids[j]}", fontsize=8)
+    fig.suptitle(f"Eval depths: {run_name}", fontsize=11)
+    fig.savefig(f"{eval_dir}/eval_depths.png", bbox_inches="tight", dpi=120)
+    plt.close(fig)
 
     drift_A_eval = rel_l1_stack(base_eval, a_eval)
     drift_B_eval = rel_l1_stack(base_eval, b_eval)
@@ -481,19 +585,23 @@ def main():
     
     def run_ablation_suite(base_model, train_dataset, cfg, device, n_samples, white_bg, ndc_ray):
         
-        prompt_a="angular cubist fragmented geometric surfaces, normal map"
-        prompt_b="smooth organic curved flowing surfaces, normal map"
+        # prompt_a="angular cubist fragmented geometric surfaces, normal map"
+        # prompt_b="smooth organic curved flowing surfaces, normal map"
+        prompt_a="angular cubist fragmented geometric surfaces, sharp edges, planar facets"
+        prompt_b="smooth organic curved flowing surfaces, rounded shapes, soft gradients"
         
         mode = "density_full_plus_basis"
         seeds = [0, 1, 2]
         
+        sds = SDSNormal(device=device)
         results = defaultdict(list)
 
         for seed in seeds:
-            print(f"\n===== Ablation mode: density_full_plus_basis =====")
+            print(f"\n===== Ablation mode: density_full_plus_basis, seed={seed} =====")
             
             m_aa = run_prompt_separation_test(
                         base_model=base_model,
+                        sds=sds,
                         train_dataset=train_dataset,
                         cfg=cfg,
                         device=device,
@@ -506,10 +614,12 @@ def main():
                         run_name=f"{mode}_s{seed}_AA",
                         prompt_a=prompt_a,
                         prompt_b=prompt_a,
-                        
                     )
+            torch.cuda.empty_cache()
+
             m_ab = run_prompt_separation_test(
                         base_model=base_model,
+                        sds=sds,
                         train_dataset=train_dataset,
                         cfg=cfg,
                         device=device,
@@ -523,6 +633,8 @@ def main():
                         prompt_a=prompt_a,
                         prompt_b=prompt_b,
                     )
+            torch.cuda.empty_cache()
+
             results[(mode, "A_vs_B")].append(m_ab)
             results[(mode, "A_vs_A")].append(m_aa)
         
@@ -535,12 +647,12 @@ def main():
             fde_mu, fde_sd = mean_std([v["final_diff_eval"] for v in vals])
             spe_mu, spe_sd = mean_std([v["sep_eval"] for v in vals])
 
-            print(f"  drift_A_eval: {dAe_mu:.6f} ± {dAe_sd:.6f}")
-            print(f"  drift_B_eval: {dBe_mu:.6f} ± {dBe_sd:.6f}")
-            print(f"  final_diff_eval: {fde_mu:.6f} ± {fde_sd:.6f}")
-            print(f"  sep_eval: {spe_mu:.3f} ± {spe_sd:.3f}")
-
-            print("================================\n")
+            print(f"  [{test_name}]")
+            print(f"    drift_A_eval: {dAe_mu:.6f} ± {dAe_sd:.6f}")
+            print(f"    drift_B_eval: {dBe_mu:.6f} ± {dBe_sd:.6f}")
+            print(f"    final_diff_eval: {fde_mu:.6f} ± {fde_sd:.6f}")
+            print(f"    sep_eval: {spe_mu:.3f} ± {spe_sd:.3f}")
+        print("================================\n")
             
     run_ablation_suite(model, train_dataset, cfg, device, n_samples, white_bg, ndc_ray)        
 
@@ -555,3 +667,19 @@ if __name__ == "__main__":
 #   systems.ckpt="/home/stud/vun/storage/user/vun/arf/ARF/HexPlane/nv3d_ckpt/nv3d/cook_spinach/nv3d.th" \
 #   data.datadir="./data/cook_spinach" \
 #   model.model_name="HexPlane_Slim"
+
+
+# run --pty \
+#   --job-name=train-interactive \
+#   --nodes=1 \
+#   --cpus-per-task=4 \
+#   --gres=gpu:1 \
+#   --mem=128G \
+#   --time=1-00:00:00 \
+#   --exclude=node2 \
+#   bash
+
+
+# slurm-1496042.out : rgb based
+# slurm-1496047.out: different normal map presentations
+# slurm-1496404.out: grayscale and edge based normal map
